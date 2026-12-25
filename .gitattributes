@@ -1,0 +1,85 @@
+#所有文本文件均强制LF（含Windows）
+* text=auto eol=lf
+.gitattributes text eol=lf
+#shell脚本永远LF，因为CRLF，运行脚本时报错
+#/bin/bash^M: bad interpreter: No such file or directory
+#$'\r': command not found
+*.sh text eol=lf
+*.bash text eol=lf
+*.rb text eol=lf
+*.py text eol=lf
+*.pl text eol=lf
+#Windows批处理保持CRLF，因为Windows可正常运行
+*.bat text eol=crlf
+*.cmd text eol=crlf
+#C/C++源码
+*.c text eol=lf
+*.h text eol=lf
+*.cpp text eol=lf
+*.cc text eol=lf
+*.cxx text eol=lf
+*.hpp text eol=lf
+*.hh text eol=lf
+#CMake构建文件
+*.cmake text eol=lf
+CMakeLists.txt text eol=lf
+#配置与文档
+*.txt text eol=lf
+*.md text eol=lf
+*.json text eol=lf
+*.xml text eol=lf
+*.yaml text eol=lf
+*.yml text eol=lf
+*.cfg text eol=lf
+*.conf text eol=lf
+*.tex text eol=lf
+*.bib text eol=lf
+*.sty text eol=lf
+*.tikz text eol=lf
+#3D文本格式模型（obj/mtl是纯文本，统一LF避免解析问题）
+*.obj text eol=lf
+*.mtl text eol=lf
+*.rsg text eol=lf
+*.ros text eol=lf
+*.rsi text eol=lf
+#Qt相关文件
+*.ui text eol=lf
+*.qrc text eol=lf
+*.pri text eol=lf
+*.pro text eol=lf
+#二进制文件：禁止任何转换
+#图片资源
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.bmp binary
+*.ico binary
+*.tga binary
+*.pdf binary
+#编译产物与库文件
+*.o binary
+*.a binary
+*.so binary
+*.dll binary
+*.exe binary
+*.elf binary
+*.bin binary
+*.hex binary
+*.lib binary
+#音视频与字体
+*.mp3 binary
+*.wav binary
+*.ttf binary
+*.otf binary
+#压缩包
+*.zip binary
+*.tar binary
+*.gz binary
+*.rar binary
+*.7z binary
+#其他
+*.jar binary
+*.class binary
+*.dylib binary
+*.jnilib binary
