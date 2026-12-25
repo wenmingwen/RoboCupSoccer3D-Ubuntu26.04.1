@@ -1,0 +1,15 @@
+[0.3.8]
+This update contains the following updates and fixes:
+
+- Compatibility with Ruby 3.4.0 (and later) has been fixed.
+- An optional extended send buffer has been added. In case of an unstable
+  connection speed, unsent messages will now be kept (until a 10 MB limit per
+  connection is reached) if the extended send buffer feature is enabled.
+- Various build issues (especially for GCC 15) have been fixed.
+- Geom transforms have been replaced with geom offsets in the ODE plugin as
+  Geom transforms are deprecated.
+- Support for Transform Colliders has been removed.
+
+
+You can get the package on the Simspark page on Gitlab
+at https://robocup-sim.gitlab.io/SimSpark/

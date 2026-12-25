@@ -1,0 +1,10 @@
+RELEASE News of rcssserver3d-0.7.9
+
+New changes in 0.7.9:
+
+* Bug Fixes:
+    - Ball holding fouls will no longer be called while a player is using the
+      catch effector.
+
+You can get the package on the Simspark page on Gitlab
+at https://robocup-sim.gitlab.io/SimSpark/

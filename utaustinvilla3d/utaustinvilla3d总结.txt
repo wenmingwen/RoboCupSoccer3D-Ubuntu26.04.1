@@ -1,0 +1,1230 @@
+================================================================================
+utaustinvilla3d 项目核心知识库（AI 代码修改专用上下文文档）
+版本：v3.7（合并第 28 批：paramfiles/README.md、optimization/README.md；
+      DOCUMENTATION.md 重复核实）
+核实文件总数：150
+★里程碑：全部编译源码 + 全部 README/文档已核实；剩余仅脚本与生成代码
+来源：GitHub https://github.com/LARG/utaustinvilla3d （master）+ 本地逐行核实
+用途：供 AI 理解项目逻辑与代码结构，后续依据本文档对项目代码做针对性修改
+状态：仅信息汇总阶段，未修改任何代码
+================================================================================
+
+【目录】
+ 1. 项目定位与元信息
+ 2. 构建与运行（含 FindRcssnet3d 完整逻辑）
+ 3. 总体架构与单周期数据流
+ 4. 完整目录树（★=已核实）
+ 5. main.cc 程序入口
+ 6. behaviors/ 行为层
+ 7. headers/ 枚举常量 + 关节权威对照表
+ 8. worldmodel/ 世界模型与坐标系
+ 9. 感知/执行链路
+10. utwalk/ 全向步行引擎
+11. skills/ 技能系统（含官方文档与两处文档错误）
+12. paramfiles/ 参数文件（本批补齐官方文档）
+13. audio / rvdraw / ikfast / math / 随机数 / 约定总表
+14. optimization/ 与 stats/（本批补齐优化官方工作流）
+15. scripts / libs / 启动脚本
+16. 逐文件核对状态（150 文件）
+17. 修改指南：任务→文件映射 与 硬性规则 R1~R112
+18. 已知坑与注意事项（全批次汇总）
+19. 上传进度与后续建议
+20. 参考文献
+
+================================================================================
+1. 项目定位与元信息
+================================================================================
+- UT Austin Villa RoboCup 3D 仿真联赛球队基础代码发布版（base code release）。
+- C++（本地 CMake 设为 C++17），CMake 构建，产物单一可执行文件 agentspark。
+- 每球员 = 一个独立 agentspark 进程，TCP 连接 SimSpark 服务器 rcssserver3d。
+- 11 个异构 Nao（NUM_AGENTS=11），另支持 Gazebo 插件模式。
+- 维护者：Patrick MacAlpine (patmac@cs.utexas.edu)、Peter Stone (pstone@cs.utexas.edu)。
+- 主页：http://www.cs.utexas.edu/~AustinVilla/sim/3dsimulation/
+- 根目录另有：AUTHORS.md、LICENSE.md、Doxyfile、.gitignore。
+
+★根 README.md 提供的资源链接：
+  · 默认演示行为视频：YouTube b47enPRhFR4 / UTABaseCodeReleaseDemoBehavior.mp4
+  · Gazebo 默认行走视频：YouTube E3LTkFFt5eA / GazeboWalk.mp4
+  · 2021 代码库教程视频：YouTube 5-8YFmJlqhk / utaustinvilla3d_tutorial.mp4
+  · SimSpark 安装：https://gitlab.com/robocup-sim/SimSpark/wikis/Installation-on-Linux
+  · RoboViz：https://github.com/magmaOffenburg/RoboViz
+  · fat proxy：https://github.com/magmaOffenburg/magmaFatProxy
+  · Gazebo 插件：https://bitbucket.org/osrf/robocup3ds
+  · 队伍论文列表：http://www.cs.utexas.edu/~AustinVilla/sim/3dsimulation/publications.html
+
+★DOCUMENTATION.md 高层流程说明（已核实）：
+  · General Process Flow：服务器信息 → parser/parser.cc 解析 → NaoBehavior::Think()
+    → NaoBehavior::act() → NaoBehavior::selectSkill() 选技能
+    → servercomm/primitives.cc 用 PID 计算速度指令发回服务器。
+  · World Model：particlefilter 自定位 + kalman 跟踪球与对手；
+    worldModel->l2g()/g2l() 做局部↔全局转换；对象存于 WorldObjects。
+  · Drawings in Roboviz：rvdraw 目录；示例在 strategy.cc 与 naobehavior.cc；
+    默认连本机 roboviz，远程用 start 脚本 -mh <roboviz_host>。
+  · Skills：起身在 checkfall.cc；其他用技能描述语言，文档与示例在 skills 目录。
+  · Parameter Files：运行时加载，见 paramfiles 目录。
+  · Walk Engine：双倒立摆全向步行，代码在 utwalk；
+    用 goToTarget() 或 getWalk()（后者可精确指定方向/旋转/速度）；
+    发布版含慢速稳定参数 + 定位/带球 + 接近球优化参数。
+  · Kicking：两种示例踢球（基础 + IK）；用 kickBall(kickType, target)；
+    接近与执行在 kicking.cc。
+  · Communication：audio 目录，drop-in 挑战用，传自身与球位置，易扩展。
+  · Strategy：高层策略大部分已移除；示例在 strategy.cc；
+    简单足球队示例在 simplesoccer.cc（基础阵型 + 动态贪心角色分配）。
+  · Penalty Kick：pkbehaviors.*；start_penalty_kicker.sh / start_penalty_goalie.sh。
+  · Optimization：optimization 目录；updateFitness() 评估；setMonMessage() 改世界。
+  · Collecting Game Statistics/Data：stats 目录。
+  · Useful Scripts：scripts 目录（拷共享库到 libs、拷运行所需文件到新目录）。
+  · More Documentation：AI11-10 队伍报告（相当全面的行为描述）。
+
+包含：双倒立摆全向步行引擎；技能描述语言；全机型起身；两种基础踢球（其一用逆运动学）；
+  演示带球/射门；粒子滤波自定位；球/对手卡尔曼跟踪；服务器消息收发解析；RoboViz 绘图；
+  drop-in 通信；踢球/直走优化示例；简单足球示例；fat proxy；Gazebo；统计脚本。
+不包含：长踢/守门员扑救等完整技能集；最快步行优化参数；完整高层策略（阵型与角色分配）。
+
+================================================================================
+2. 构建与运行（含 FindRcssnet3d 完整逻辑）
+================================================================================
+依赖：simspark + rcssserver3d（提供 rcssnet3d）、Boost、Threads；可选 RoboViz。
+构建：cmake .   （找不到 RCSSNET3D 时设 SPARK_DIR 后重跑）；make
+  ★根 README 提示：若用包安装 rcssserver3d 而非源码编译，可能还需 rcssserver3d-dev。
+运行（先启 rcssserver3d）：
+  ./start.sh <host>                            全队 11 人（naoagent 演示行为）
+  ./start_penalty_kicker.sh <host>             点球射手
+  ./start_penalty_goalie.sh <host>             点球守门员
+  ./start_fat_proxy.sh <host> -p <proxy_port>  fat proxy（magmaFatProxy）
+  ./start_simple_soccer.sh <host>              简单足球示例队（--simplesoccer）
+  ./start_gazebo.sh <host>                     Gazebo 插件（osrf/robocup3ds）
+  ./kill.sh                                    killall -9 agentspark
+  ./agentspark --help
+  ★RoboViz 远程：start 脚本 -mh <roboviz_host>。
+
+CMakeLists.txt（本地已现代化，唯一本地改动）：
+  cmake_minimum_required(3.5...4.0)；project(UTAustinVillaBase CXX C)；
+  CMAKE_MODULE_PATH=${CMAKE_SOURCE_DIR}/cmake/；CMAKE_CXX_STANDARD 17（REQUIRED ON）；
+  find_package Threads REQUIRED / Boost COMPONENTS REQUIRED / Rcssnet3d REQUIRED；
+  默认 Release；CMAKE_CXX_FLAGS "-Wall -Wextra -Wno-unused"（仅当未设置时）；
+  CMAKE_EXE_LINKER_FLAGS "-Wl,--enable-new-dtags"（RUNPATH）；
+  CORE_PATH=utwalk；include_directories(${CORE_PATH} ${RCSSNET3D_INCLUDE_DIR})；
+  target_link_libraries: ${RCSSNET3D_LIBRARY} ${Boost_SYSTEM_LIBRARY} dl
+    ${CMAKE_THREAD_LIBS_INIT} rt；
+  target_compile_definitions: BOOST_BIND_GLOBAL_PLACEHOLDERS；
+  target_compile_options: -Wno-dangling-pointer；
+  ★copy_libs.sh 的 POST_BUILD 与 ADDITIONAL_MAKE_CLEAN_FILES libs 均已注释禁用。
+  CORE_FILES（21 个 .cpp，★全部已核实）：MotionCore/Module/NMatrix/MVTools/RotationMatrix/
+    Lock/Logger/Memory/MemoryBlock/PrivateMemory/SharedMemory/MotionModule/UTWalkEngine/
+    SensorModule/InertialFilter/InverseKinematics/ForwardKinematics/KinematicsModule/
+    Geometry(utwalk)/PIDController/WalkEngineParameters。
+  SRCS（★全部已核实）：main.cc、behaviors/{behavior,naobehavior,checkfall,kicking,strategy,
+    pkbehaviors,gazebobehavior,simplesoccer}.cc、servercomm/primitives.cc、parser/parser.cc、
+    math/{hctmatrix,vecposition,Geometry}.cc、worldmodel/worldmodel.cc、bodymodel/bodymodel.cc、
+    particlefilter/{PFLocalization,Particle}.cc、skills/{skill,curve3d}.cc、
+    ikfast/ikfast.cpp、headers/headers.cc、audio/audio.cc、rvdraw/rvdraw.cc、${CORE_FILES}、
+    kalman/{BallKF,PlayerKF,OrigKalmanFilter}.cpp、optimization/optimizationbehaviors.cc、
+    stats/recordstatsbehavior.cc。
+  BINARY=agentspark。
+新增 .cc 必须加入 SRCS 或 CORE_FILES，否则不参与编译。
+
+★cmake/FindRcssnet3d.cmake（完整逻辑）：
+  SET(SPARK_DIR $ENV{SPARK_DIR}
+      "C:/Program Files/simspark" "C:/Program Files (x86)/simspark" "C:/library/simspark")
+    → ★优先环境变量 SPARK_DIR，其后三个 Windows 默认路径。
+  IF(RCSSNET3D_INCLUDE_DIR) → SET(RCSSNET3D_FIND_QUIETLY TRUE)（已在缓存则静默）
+  FIND_PATH(RCSSNET3D_INCLUDE_DIR rcssnet/addr.hpp
+            HINTS ENV SPARK_DIR PATHS ${SPARK_DIR}
+            PATH_SUFFIXES simspark include/simspark)
+  SET(RCSSNET3D_NAMES rcssnet3D rcssnet3D_debug)  ★大写 D
+  FIND_LIBRARY(RCSSNET3D_LIBRARY NAMES ${RCSSNET3D_NAMES}
+               HINTS ENV SPARK_DIR PATHS ${SPARK_DIR}
+               PATH_SUFFIXES simspark lib/simspark)
+  INCLUDE(FindPackageHandleStandardArgs)
+  FIND_PACKAGE_HANDLE_STANDARD_ARGS(Rcssnet3d DEFAULT_MSG
+                                    RCSSNET3D_LIBRARY RCSSNET3D_INCLUDE_DIR)
+  IF(RCSSNET3D_FOUND) → RCSSNET3D_LIBRARIES = ${RCSSNET3D_LIBRARY}；ELSE → 置空
+  MARK_AS_ADVANCED(RCSSNET3D_LIBRARY RCSSNET3D_INCLUDE_DIR)
+  ★CMakeLists 用单数 ${RCSSNET3D_LIBRARY}（两者都被设置，等价）。
+  ★提供文本中注释 '#' 被剥离 → 渲染瑕疵。
+
+★运行时库依赖（libs/README.md + scripts/README.md）：
+  · libs/ 被 start 脚本加入 LD_LIBRARY_PATH。
+  · scripts/copy_libs.sh 自动拷入二进制链接的所有共享对象。
+  · ★★两处 README 均警告：某些库与后续/未来 OS 版本不兼容
+    （例：Ubuntu 14.04 默认 libc 与 Ubuntu 16.04 不兼容）→ 跨机部署不能盲目拷系统库。
+  · scripts/copy_files_needed_to_run.sh <destination> 拷"可执行+库+脚本+参数+技能"。
+  · ★本地 CMakeLists 已禁用 POST_BUILD 自动拷库 → 需手动执行脚本。
+
+================================================================================
+3. 总体架构与单周期数据流
+================================================================================
+分层：main.cc → behaviors → worldmodel(+particlefilter+kalman) → skills+utwalk
+      → servercomm/primitives.cc → 服务器。
+
+单周期（同步模式，服务器每仿真步发一次感知）：
+ 1) main.cc Run() GetMessage()（4 字节网络序长度前缀 + S 表达式正文）。
+ 2) behavior->Think(msg)：
+    parser->parse（写 raw_sensors_/raw_joint_angles_，弧度）→ bodyModel->refresh
+    → 若 fParsedVision：未跌倒 processVision() / 已跌倒 processSightings(true)
+      · 相机→躯干变换 → particleFilter->processFrame()（PF 自定位）
+      · computeLocalCornerPositions + updateMatricesAndMovingObjs（坐标矩阵）
+      · ballKalmanFilter->processFrame() → 朝向估计 → 45° 视线失效判定
+      · opponentKalmanFilters->processFrame()
+    → ★updateFitness()（优化/统计任务在此，★早于 act()，见 R102）
+    → calculateAngles()（写 raw angleX/Y，★后被 InertialFilter 覆盖）
+    → frame_info_ 时间基准 → RHipYawPitch 复制 LHipYawPitch
+    → preProcessJoints（spark_joint_signs）→ postProcessJoints（★上周期命令转 raw）
+    → 初始化/beam 状态机 → act() 技能调度：
+        refresh()（★此处才更新 me/ball/myX/Y/ZDirection）
+        步行：core->move 写 WalkRequestBlock → MotionCore.processMotionFrame
+          → processSensorUpdate（SensorModule.processSensors：raw→processed 拷贝
+             + InertialFilter 覆盖 angleX/Y；KinematicsModule.calculatePose：
+             用滤波角度填 BodyModelBlock rel/abs/CoM）
+          → motion_->processFrame（UTWalkEngine.processFrame，读 CoM 闭环、
+             写 JointCommandBlock/WalkEngineBlock/GraphableBlock）
+        固定技能：skills[skill]->execute 直接写 bodyModel 目标角（踢球腿 IK 走 ikfast）
+    → getRVSender()->refresh() → composeAction()（PID 速度指令 + say + fatproxy）
+ 3) 返回串追加 "(syn)" 后 PutMessage()。
+ 4) 若 --mport 启用，PutMonMessage(getMonMessage())（训练命令；取后清空）。
+握手：Init() 返回 "(scene <rsg>)" → 首周期 "(init (unum N)(teamname T))"
+      → 收到 uNum/side 后 "(beam x y angle)" → 正常循环。
+异常：断连/重复消息 → exit(1)；select() 60s 无数据 → abort()；SIGINT → 退出主循环。
+★★ 两处一周期延迟（源码原样）：
+   ① postProcessJoints 在 act() 之前 → composeAction 用上周期引擎命令；
+   ② updateFitness 在 act()/refresh() 之前 → me/ball 是上周期值（见 R102）。
+
+================================================================================
+4. 完整目录树（★=已核实）
+================================================================================
+utaustinvilla3d/
+├── .gitignore AUTHORS.md LICENSE.md Doxyfile
+├── README.md★ DOCUMENTATION.md★ CMakeLists.txt★（本地改动）
+├── main.cc★
+├── kill.sh★ start.sh★ start_simple_soccer.sh★
+├── start_fat_proxy.sh start_gazebo.sh start_penalty_goalie.sh start_penalty_kicker.sh
+├── cmake/FindRcssnet3d.cmake★
+├── behaviors/  ★全部已核实★
+│   ├── behavior.cc★ behavior.h★
+│   ├── naobehavior.cc★ naobehavior.h★
+│   ├── strategy.cc★ kicking.cc★ checkfall.cc★
+│   ├── pkbehaviors.cc★ pkbehaviors.h★
+│   ├── simplesoccer.cc★ simplesoccer.h★
+│   └── gazebobehavior.cc★ gazebobehavior.h★
+├── headers/ headers.h★ headers.cc★ Field.h★
+├── parser/ parser.cc★ parser.h★ VisionObject.h★
+├── worldmodel/ worldmodel.cc★ worldmodel.h★ WorldObject.h★
+├── particlefilter/ PFLocalization.cc★ PFLocalization.h★ Particle.cc★ Particle.h★ MyRandom.h★
+├── kalman/ BallKF.cpp★ BallKF.h★ PlayerKF.cpp★ PlayerKF.h★
+│          OrigKalmanFilter.cpp★ OrigKalmanFilter.h★
+├── bodymodel/ bodymodel.cc★ bodymodel.h★
+├── servercomm/ primitives.cc★
+├── math/ Geometry.cc★ Geometry.h★（SIM,double）vecposition.cc★ .h★ hctmatrix.cc★ .h★
+├── skills/ README.md★                       # 含两处文档错误
+│          skill.cc★ skill.h★ skillparser.h★ curve3d.cc★ curve3d.h★
+│          stand.skl★ kick.skl★ kick_ik_0.skl★
+├── utwalk/  ★全部已核实★
+│   ├── MotionCore.cpp★ MotionCore.h★  Module.cpp★ Module.h★
+│   ├── common/ InterfaceInfo.h★ MassCalibration.h★ RobotDimensions.h★ RobotInfo.h★
+│   │            PIDController.cpp★ .h★ RingBufferWithSum.h★ RingBuffer.h★
+│   │            NMatrix.cpp★ NMatrix.h★
+│   ├── math/ Common.h★ Matrix3x3.h★ Matrix2x2.h★ Matrix.h★ Vector.h★
+│   │          Vector2.h★ Vector3.h★ Pose2D.h★ Pose3D.h★ Range.h★
+│   │          RotationMatrix.cpp★ .h★ MVTools.cpp★ .h★ Geometry.cpp★ .h★（全局,float）
+│   ├── memory/ Memory.cpp★ .h★ MemoryBlock.cpp★ .h★ PrivateMemory.cpp★ .h★
+│   │            AbstractMemory.h★ Lock.cpp★ .h★ Logger.cpp★ .h★ SharedMemory.cpp★ .h★
+│   │            FrameInfoBlock.h★ SensorBlock.h★ JointBlock.h★ JointCommandBlock.h★
+│   │            BodyModelBlock.h★ WalkRequestBlock.h★ WalkEngineBlock.h★
+│   │            GraphableBlock.h★ SimEffectorBlock.h★ OdometryBlock.h★
+│   ├── motion/ MotionModule.cpp★ .h★ UTWalkEngine.cpp★ .h★
+│   │            WalkEngineParameters.cpp★ .h★
+│   ├── sensor/ SensorModule.cpp★ .h★ InertialFilter.cpp★ .h★
+│   └── kinematics/ KinematicsModule.cpp★ .h★ InverseKinematics.cpp★ .h★
+│                   ForwardKinematics.cpp★ .h★
+├── ikfast/ ikfast.cpp★ ikfast.h★
+│          ikfast_left_foot.cpp ikfast_right_foot.cpp（OpenRAVE 生成，被 #include，勿改）
+├── audio/ audio.cc★ audio.h★
+├── rvdraw/ rvdraw.cc★ rvdraw.h★
+├── paramfiles/ README.md★                    # ★本批核实
+│              defaultParams.txt★ defaultParams_t0~t4.txt★ defaultParams_gazebo.txt★
+├── optimization/ README.md★                  # ★本批核实
+│                optimizationbehaviors.cc★ .h★ sample_start-optimization.sh
+├── stats/ README.md★ recordstatsbehavior.cc★ .h★ gameMonitor.py kickoff.pl
+│         start-game-2teams.sh start-game-me.sh start-stats.sh
+├── scripts/ README.md★ copy_libs.sh copy_files_needed_to_run.sh
+└── libs/ README.md★
+★全部 README/文档已核实（根/skills/paramfiles/optimization/stats/scripts/libs + DOCUMENTATION）。
+
+================================================================================
+5. main.cc 程序入口
+================================================================================
+全局：gSocket(TCP) gHost="127.0.0.1" gPort=3100；mSocket(TCP) mHost="127.0.0.1" mPort=-1；
+  agentBodyType=0（extern 引用于 strategy/kicking/naobehavior/primitives/bodymodel/UTWalkEngine）；
+  fFatProxy=false；gLoop=true（SIGINT 置 false）；teamName="UTAustinVilla_Base"；uNum=0（自动分配）；
+  rsg="rsg/agent/nao/nao.rsg"；agentType="naoagent"；namedParams: map<string,string>；
+  outputFile（--experimentout）；★gHost 被 recordstatsbehavior.cc extern 引用（写 host 行）。
+★ mHost 供 rvdraw（RoboViz UDP 32769）；monitor 端口 mPort 连 gHost（训练命令解析器），二者不同。
+
+选项（ReadOptions）：
+  --help；--host=<IP>（必须带=，substr(7)）；--port <n>（空格）；
+  --mhost=<IP>（带=，substr(8)）；--mport <n>（空格）；--team <名>；--unum <n>；
+  --paramsfile <文件>（可多次，后覆盖前）；--type <n>（rsg=nao_hetero.rsg n，agentBodyType=n）；
+  --rsg <文件>；--pkgoalie/--pkshooter/--simplesoccer/--gazebo/--recordstats；
+  --optimize <类型>；--experimentout <文件>；--fatproxy。
+  ★ --simplesoccer / --experimentout 未写进 --help 文本。
+LoadParams：key<TAB>value；支持 # 行注释、// 与 /* */ 块注释（按行首 /* 与整行 */ 识别）；
+  空行/无值行跳过；文件打不开→cerr+exit(1)。
+agentType→行为类：naoagent→NaoBehavior；pkgoalie→PKGoalieBehavior；pkshooter→PKShooterBehavior；
+  simplesoccer→SimpleSoccerBehavior；gazebo→GazeboBehavior（置 agentBodyType=-1）；
+  fixedKickAgent→OptimizationBehaviorFixedKick(...,outputFile)；
+  walkForwardAgent→OptimizationBehaviorWalkForward(...,outputFile)；
+  recordstats→RecordStatsBehavior(...,outputFile)；其他→throw "unknown agent type"。
+协议：4 字节 htonl 长度前缀+正文；接收缓冲 16KB，超长 abort；回复追加 "(syn)"；
+  断连/重复消息→Done()+exit(1)。
+
+================================================================================
+6. behaviors/ 行为层
+================================================================================
+6.1 Behavior 抽象基类：behavior.h 声明 Behavior()/~Behavior() + 三纯虚
+  Init()/Think(msg)/getMonMessage()；behavior.cc 仅空构造+空析构（链接必需）。
+6.2 NaoBehavior 关键成员：
+  skills: map<SkillType, boost::shared_ptr<Skill>>；namedParams（★引用）；rsg；
+  parser/worldModel/bodyModel/particleFilter；core(MotionCore*)/memory_(Memory*)；
+  frame_info_/vision_frame_info_；raw_sensors_；raw_joint_angles_/processed_joint_angles_；
+  raw_joint_commands_/processed_joint_commands_；sim_effectors_；velocity(WalkVelocity)；
+  skill/skillState；fallState/fallenLeft/Right/Down/Up/fallTimeStamp/fallTimeWait；
+  currentFallStateStartTime/lastGetupRecoveryTime；hoverTime=2.25；mInit/initBeamed/initialized/beamTime；
+  kickDirection/kickTarget/kickType/kickVerticalAngle；currentKick/currentKickType；
+  me/ball/myXDirection/myYDirection/myZDirection；scoreMe/scoreOpp；monMsg；fParsedVision。
+  WalkVelocity{ParamSet paramSet; double x,y,rot;}（相对最大步长的百分比）。
+  子类可重写：selectSkill()、beam(x,y,angle)、updateFitness()（默认空实现）。
+6.3 构造顺序：srand/srand48(time) → new WorldModel → new BodyModel(worldModel)
+  → new Memory(false,true)（PrivateMemory）→ 注册 frame_info/vision_frame_info
+  （★工厂默认 source=MEMORY_ROBOT，故随后显式置 MEMORY_SIM）
+  → raw_sensors/raw_joint_angles/processed_joint_angles/raw_joint_commands/
+     processed_joint_commands/sim_effectors
+  → core=new MotionCore(CORE_SIM,true,*memory_)
+     ★ initModules→new MotionModule()→值成员 ut_walk_engine_ 构造→读三套步行参数
+       （缺键 throw，在技能 try/catch 之前 → terminate）
+  → particleFilter=new PFLocalization(...) → parser=new Parser(...)
+  → hoverTime=2.25；beamTime=-1；fallState=0；lastGetupRecoveryTime=-1.0
+  → try{ readSkillsFromFile("./skills/stand.skl" / "kick.skl" / "kick_ik_0.skl") } catch→exit(1)
+  → skill=SKILL_STAND; resetSkills(); resetKickState()
+  析构：delete parser/worldModel/bodyModel/particleFilter/core（★不 delete memory_）。
+6.4 Think() 流程见第 3 节；要点：
+  · 首帧 frame_info_->start_time==-1 → 记基准；之后 seconds_since_start 减 start_time
+  · raw_joint_angles_[RHipYawPitch]=raw_joint_angles_[LHipYawPitch]（耦合关节）
+  · preProcessJoints：processed[i]=signs[i]*raw[i]（弧度）
+  · postProcessJoints：raw_cmd[i]=signs[i]*processed_cmd[i]；拷 angle_time_/stiffness_time_/
+    stiffness_/send_stiffness_；processed 的 send_stiffness_ 复位 false
+  · 首周期返 "(init ...)"；uNum/side 未收到返 ""；!initBeamed→beam()+setForBeam
+  · playmode 变 BEFORE_KICK_OFF/GOAL_* → initBeamed=false；beamTime=time+2.25s
+6.5 act()：
+  refresh()（me/ball 置 Z=0；myX/Y/ZDirection 由 l2g 差分归一化）
+  → 距上次见线>0.1s → setLocalized(false)；me 距球>1m → resetKickState()
+  → 优先级：① checkingFall()→resetSkills+setUseOmniWalk(false)+return
+            ② resetForKickoff→resetSkills+STAND+core->move(0,0,0)
+            ③ 正常：仅当 skills[skill]->done() 或 useOmniWalk() 才重新 selectSkill()
+               WALK_OMNI→core->move(velocity...)；STAND→core->move(0,0,0)；
+               其他→setUseOmniWalk(false)（锁定到 done）
+  → skills[skill]->execute → setLastSkill → addExecutedSkill
+  → 头控（硬编码）：panOffset=drand48()*4；panState=(int(time+panOffset))%4；
+     跌倒→H1 scale0.5 角0；球距<1 且 validPosition→盯球 ballAngle±30° scale0.3；
+     否则扫描 0/±120° scale0.3
+  resetSkills()：skills[skill]->reset；skill=STAND；skillState=0；kickDirection=(1,0,0)；
+    kickType=KICK_FORWARD；resetScales；skills[getLastSkill()]->reset；setLastSkill；setUseOmniWalk(true)
+    ★ 不重置 currentKick/currentKickType。
+6.6 行走链：
+  getWalk(paramSet,direction,rotation,speed,fAllowOver180Turn)：
+    起身 1s 内 |direction|>90 → speed=0；方向归一化[0,360)；relSpeed=trim(speed,0,1)；
+    maxSpeedX/Y=core->motion_->getMaxXSpeed/getMaxYSpeed（★最大步长 mm）；
+    relRot=rotation/180 trim[-1,1]（★fAllowOver180Turn 回绕是死代码，被 rotation/180 覆盖）；
+    切线法分解：tanReq=|tan(dir)|（0/180→0，90/270→INF）；tanMax=maxY/maxX；
+      tanReq<tanMax→relSpeedX=1,relSpeedY=tanReq/tanMax；否则反之；
+      dir>180→Y 负；90<dir<270→X 负（前+X 左+Y）；
+    APPROACH_BALL 稳定化：切入且(speed<0.5 或|dir|>45)且距首次 approach<0.5s
+      →回退 DEFAULT，fStabilize=true 返 STAND（"relSpeed,relRot=0;"逗号表达式只清 relRot）；
+    velocity=WalkVelocity(...)；返 WALK_OMNI（fStabilize→STAND）
+  goToTargetRelative：dir=targetLoc.getTheta()；speed=trim(speed,0.1,1)；|targetLoc|==0→speed=0
+  goToTarget：距目标<1m→turnAngle=0 否则=angle；relativeTarget=VecPosition(dist,angle,0,POLAR)
+  getLimitingAngleForward()=|atan2Deg(maxSpeedY,maxSpeedX)|
+6.7 避障：
+  collisionAvoidance：前方(<90°)障碍筛选（球/队友 validPosition/对手仅最近障碍>PROX 时）；
+    最近障碍<=PROX→collisionAvoidanceCorrection
+  Correction：left90=start+(Z×obstacleDir)*1.0（真左+Y）；right90=start-...；取离目标近者；
+    障碍<=COLL 再叠加后退 (start-obstacle).normalize()*1.0
+  Approach：障碍投影到路径；路径距<PROX→目标=obstacle+(closestPath-obstacle).norm*PROX
+6.8 playmode 工具：
+  beamablePlayMode：BEFORE_KICK_OFF/GOAL_LEFT/GOAL_RIGHT
+  improperPlayMode：BEFORE_KICK_OFF/GAME_OVER/GOAL_*+对方所有定位球+己方越位
+  kickPlayMode(pm,eitherTeam)：定位球模式（eitherTeam=false 先排除 improper）
+  isIndirectKick：定位球且非{DIRECT_FREE_KICK,CORNER_KICK,GOAL_KICK}
+6.9 readSkillsFromFile：缓冲 65536；$param 文本替换（缺参 throw→exit1）；
+  boost::spirit parse(space_p|comment_p("#"))；解析失败只打印 "Parsing failed"（静默缺技能）。
+6.10 strategy.cc：beam=(-HALF_FIELD_X+uNum,0,0)；selectSkill 当前 return demoKickingCircle()。
+  demoKickingCircle：center=(-7.5,0,0) 半径5 转速2.5；找离球最近者→kickBall(KICK_FORWARD,center)；
+    其余圆上点 rotateAboutZ(360/10*(uNum-...)+time*2.5)（顺时针）；collisionAvoidance(队友+球,1,.5)；
+    距目标<0.25 且朝向<=10°→STAND；<0.5→goToTargetRelative 转向圆心；否则 goToTarget。
+6.11 kicking.cc：
+  参数名常量 ANGLE/CW_ANGLE_THRESH/CCW_ANGLE_THRESH/OFFSET_X/OFFSET_Y/
+    BOUNDING_BOX_RIGHT/LEFT/TOP/BOTTOM（右脚 left/right 互换）
+  getParameter=atof(find(name)->second)（★无缺键检查→崩溃）
+  getStdNameParameter：KICK_IK_0→"kick_ik_0_"；KICK→"kick_"；其他 cerr 后空前缀查参→崩溃
+  getSkillsForKickType：KICK_IK→IK_0 左右；KICK_FORWARD/默认→KICK 左右
+  kickBall(kickType,target,verticalAngle=0)：写 kickTarget/kickDirection/kickType；
+    距球>1→goToTarget(ball-kickDirection*drib_target)；否则 kickBallAtPresetTarget()
+  kickBallAtPresetTarget：
+    A 距球<=1 且非 DRIBBLE：候选左右→computeKickCost 取最小；
+      目标锁（static）：>5s 或 kickType 变 或 currentKick==NONE 才更新；
+      选脚迟滞（static）：保持>0.5s 且 currentKickType==kickType 才切换；
+      →kickBallAtTargetSimplePositioning(currentTarget,currentKick,currentKickType)
+    B 否则带球：angleThreshold=10；turnAngle=localBallAngle（朝球）；
+      angleError<10→goToTargetRelative(localBall,turnAngle)（DEFAULT）；
+      否则 target=ball-kickDirection*drib_target→navigateAroundBall(.5,drib_coll_thresh)
+      →collisionAvoidance(队友)→collisionAvoidance(球)→goToTargetRelative(...,POSITIONING)
+  computeKickCost：x_vec=(target-ball).norm；y_vec=x_vec.rotateAboutZ(-90)（★指向+Y 左）；
+    stand_pos=ball+x_vec*OFFSET_X+y_vec*(右?-1:1)*OFFSET_Y；
+    walkRotation=|x_vec.getTheta()+ANGLE-myAngDeg|（>180 减 180★上游瑕疵应 360）；
+    cost=距 stand_pos+walkRotation/180*0.5；球在路径(夹角>90)→+0.5
+  kickBallAtTargetSimplePositioning：
+    NONE 回退 KICK_LEFT_LEG/KICK_FORWARD；stand_pos 同上；
+    walkRotation=x_vec.getTheta()+(右?-1:1)*ANGLE-myAngDeg（±360 回绕正确）；
+    xOffset/yOffset 投影；包围盒 top/bottom 0.01、left/right 0.01（IK 0.025）、cw/ccw 2°；
+    fatproxy→inPosition=距球<=0.25；canExecute=球速<=0.1（fatproxy 例外）；
+    执行条件：currentlySeen && inPosition && canExecute→skills[kick_skill]->reset+return；
+    否则接近：球处夹角>=navBallAngle(机型20)→navigateAroundBall(stand_pos,.5,.333)；
+    距 stand_pos>turnDist→面向 stand_pos（夹角>135 面向 targetLoc）；
+    减速 v=sqrt(2*a*d)：MPS_SCALE=43.674733875；
+    estVel=getOdometryDisplacementEstimateXY()*MPS_SCALE+estVelCorrection；
+    MAX_DECEL_X/Y=参数；MAX_VELOCITY_X/Y=0.8/0.3 硬编码；BUFFER_DIST=buff；
+    theta 折叠第一象限；walkSpeed=desiredVel>|estVel|?desiredVel/hypot(.8,.3):0；
+    →getWalk(APPROACH_BALL,walkDirection,walkRotation,walkSpeed)
+  navigateAroundBall：夹角>=90 或球比目标远→collisionAvoidance(队友)+collisionAvoidance(球)；
+    否则距球>PROX→collisionAvoidanceApproach+切线绕行点；距球<=PROX 分支空；末尾统一避障。
+6.12 checkfall.cc：
+  检测（fallState==0 或 beamablePlayMode）：bodyModel->getAccelRates()（K=0.9 滤波+轴修正）
+    fallenUp:accelX<-6.5；fallenDown:accelX>7.5（状态2复检>6.5）；
+    fallenRight:accelY<-6.5；fallenLeft:accelY>6.5（互斥，优先级 up>down>right>left）
+    检出→fallState=1,setFallen(true),setLocalized(false)；
+    beamablePlayMode→fallState=0 return false（交 act 重 beam）
+  恢复期每周期：EFF_H1 scale0.5 角0
+  状态1：四肢初始+双臂平举(LA2=90/RA2=-90,LA4/RA4=0)→0.2s→状态2
+  状态2：等 InitialWait(0.5)复检；up/right/left→按 fallenUp→状态3；down→状态3；已站→状态0
+  前倒序列 3→4→5→6→7→8→9→10；后倒序列 3→…→16（偶数态等待0过渡）
+  ★ 起身用 setTargetAngle 直写 bodyModel（固定技能模式），不经 spark_joint_signs → 脚趾正常。
+  ★ 状态9用 stateDown10MinTime（命名错位）；gyro 门控只查正向>0.5；起身恒 return true。
+6.13 simplesoccer.cc/h：
+  Role{GOALIE,SUPPORTER,BACK_LEFT/RIGHT,MID_LEFT/RIGHT,WING_LEFT/RIGHT,
+       FORWARD_LEFT/RIGHT,ON_BALL,NUM_ROLES}
+  beam=getSpaceForRole(uNum-1)；selectSkill：getAgentRoles；ON_BALL 距球>1→goToTarget(ball)
+    否则 kickBall(KICK_FORWARD,(HALF_FIELD_X,0,0))；其他 goToSpace
+  getAgentRoles：最近球者=ON_BALL；1号未分配=GOALIE；其余(距离,(agent,role))排序贪心
+    ★ getAgentDistanceToRole 未查 validPosition（反例）；ON_BALL 机型不固定
+  getSpaceForRole（相对球偏移，球先夹场地内）：ON_BALL=ball；GOALIE=(-14.5,0)；
+    SUPPORTER=ball+(-2,0)；BACK_LEFT(-10,3)/RIGHT(-10,-3)；MID_LEFT(-1,2)/RIGHT(-1,-2)；
+    WING_LEFT(0,7)/RIGHT(0,-7)；FORWARD_LEFT(5,3)/RIGHT(5,-3)；
+    beamable 时球=(0,0) 且 space.x<=-0.5
+  goToSpace：距<0.5→watchPosition(ball)；否则 collisionAvoidance+goToTarget
+6.14 pkbehaviors：PKShooter beam(-0.5,0,0)；PKGoalie beam(-14.5,0,0)；selectSkill 均 STAND（占位）。
+6.15 GazeboBehavior：beam=(-14.5,0,0)；selectSkill **恒 goToTarget(ball)**（从不踢球）；
+  不覆盖 updateFitness；agentBodyType=-1 → PID P=0.2、hasToe=false。
+
+================================================================================
+7. headers/ 枚举常量 + 关节权威对照表
+================================================================================
+7.1 ★★ 关节命名权威对照表
+  代号 服务器名   utwalk Joint      含义            EFF_*      HJ_*
+  H1   hj1       HeadYaw           头偏航          EFF_H1     HJ_H1(0)
+  H2   hj2       HeadPitch         头俯仰          EFF_H2     HJ_H2(1)
+  A1   laj1/raj1 L/RShoulderPitch  肩俯仰          EFF_LA1/RA1
+  A2   laj2/raj2 L/RShoulderRoll   肩滚转          EFF_LA2/RA2
+  A3   laj3/raj3 L/RElbowYaw       肘偏航          EFF_LA3/RA3
+  A4   laj4/raj4 L/RElbowRoll      肘滚转          EFF_LA4/RA4
+  L1   llj1/rlj1 L/RHipYawPitch    髋偏航-俯仰耦合  EFF_LL1/RL1
+  L2   llj2/rlj2 L/RHipRoll        髋滚转          EFF_LL2/RL2
+  L3   llj3/rlj3 L/RHipPitch       ★髋俯仰(非膝!)  EFF_LL3/RL3
+  L4   llj4/rlj4 L/RKneePitch      ★膝俯仰         EFF_LL4/RL4
+  L5   llj5/rlj5 L/RAnklePitch     ★踝俯仰         EFF_LL5/RL5
+  L6   llj6/rlj6 L/RAnkleRoll      ★踝滚转         EFF_LL6/RL6
+  L7   llj7/rlj7 L/RToePitch       脚趾俯仰        EFF_LL7/RL7
+  标准微蹲(setInitialLeg)：L1=0,L2=±6,L3=18,L4=-30,L5=18,L6=∓6,L7=0
+  ★★ 索引顺序：HJ_*/EFF_* = 头→臂→腿(含趾)；utwalk Joint = 头→腿→臂→趾。
+     i>=2 时 Joint(i)≠EFF_i，必须经 UTWalkJointToSimEffectors 映射。
+  ★★ 单位链：服务器(度)→parser 写 bodyModel(度)+JointBlock(弧度)→preProcess 符号翻转(弧度)
+     →引擎(弧度)→postProcess(弧度)→composeAction RAD_T_DEG 转度→setTargetAngle(度)→PID 速度。
+  ★★ ikfast 接口单位：eetrans 米、eerot 行主序 3x3、解为**弧度**（bodymodel 转度后夹限位）。
+7.2 EnumParser<T> 单例双向映射，找不到 throw；headers.cc 注册 BodyParts/SkillType/Effectors
+  三特化。★改枚举须同步 headers.cc（skills/README.md 亦明确要求）。
+  WorldObjType 用 WorldObjType2Str（map_list_of）。
+  isKickSkill=名含"KICK"；isKickIKSkill=名含"KICK_IK"。
+  SkillType：WALK_OMNI=0,STAND=1,KICK_LEFT_LEG=2,KICK_RIGHT_LEG=3,
+    KICK_IK_0_LEFT_LEG=4,KICK_IK_0_RIGHT_LEG=5,NONE=6
+  KICK_NONE=-1,DRIBBLE=0,FORWARD=1,IK=2；HJ_*0..23(HJ_NUM=24)；EFF_NUM=24。
+  BodyParts：TORSO,HEAD,ARM_LEFT/RIGHT,LEG_LEFT/RIGHT,FOOT_LEFT/RIGHT,TOE_LEFT/RIGHT。
+  COMP_TORSO=0..COMP_RFOOT=22,COMP_NUM=23（★与 utwalk BodyPart::torso=24 相反）。
+  PlayMode：BEFORE_KICK_OFF=0,KICK_OFF_LEFT/RIGHT=1/2,PLAY_ON=3,KICK_IN_LEFT/RIGHT=4/5,
+    GOAL_LEFT/RIGHT=6/7,GAME_OVER=8,CORNER_KICK_LEFT/RIGHT=9/10,GOAL_KICK_LEFT/RIGHT=11/12,
+    OFFSIDE_LEFT/RIGHT=13/14,FREE_KICK_LEFT/RIGHT=15/16,
+    DIRECT_FREE_KICK_LEFT/RIGHT=17/18,PASS_LEFT/RIGHT=19/20
+  SIDE_LEFT=0,RIGHT=1；NUM_AGENTS=11；GAZEBO_AGENT_TYPE=-1；
+  ★EPSILON=0.0001（全局 const double，★与 utwalk/math/Geometry.h 同名同作用域，见 R81）；
+  INF=1e16；HCT_*0..5；FLAG_NUM=4,GOALPOST_NUM=4；DIR_LEFT/RIGHT/BACK=0/1/2；LOG_*宏。
+7.3 Field.h（米；全局原点场地中心，X长轴Y短轴Z上）
+  FIELD_X=30,FIELD_Y=20→HALF 15/10；GOAL_Y=2.1宽,GOAL_X=.6深,GOAL_Z=.8高,HALF_GOAL_Y=1.05；
+  PENALTY_Y=6.0,PENALTY_X=1.8；CORNER_Y=5.5；FIELD_CENTER_X/Y=0；
+  FIELD=SIM::Rectangle((-15,10),(15,-10))；GRASS=SIM::Rectangle((-30,20),(30,-20))（2倍，粒子边界）。
+
+================================================================================
+8. worldmodel/ 世界模型与坐标系
+================================================================================
+8.1 WorldObjType（142 槽位，id=i）：WO_BALL(0)；TEAMMATE1..11；OPPONENT1..11；
+  队友/对手 HEAD/ARM_L/ARM_R/FOOT_L/FOOT_R 各11；FLAG_1_L/1_R/2_L/2_R；
+  GOALPOST_1_L/1_R/2_L/2_R；LINE；NUM_WORLD_OBJS。
+  WorldObject：pos/orien/absVel(仅球与对手)/id/currentlySeen/cycleLastSeen/timeLastSeen/
+    currentlySeenOrien/cycleOrienLastSeen/timeOrienLastSeen/validPosition/
+    vision(VisionObject)/lines(vector<VisionObject>)/sighting/sightingOrien/haveSighting/
+    sightingTime/sightingUNum。
+8.2 构造默认：cycle=0；score=-1；time/gameTime=-1；playMode=BEFORE_KICK_OFF；
+  lastPlayMode/lastDifferent=GAME_OVER；uNum=1(dummy)/uNumSet=false；side=LEFT(dummy)/sideSet=false；
+  lastSkills=[STAND,STAND]；fLocalized/fFallen/confident=false；myPosition/myLast=(0,0,0)；myAng=0；
+  lastBallSightingTime/lastLineSightingTime=-100；lastBallSeenPosition/Time 长度3；
+  localToGlobal/globalToLocal=单位阵；fallenTeammate/Opponent 全false；
+  teammateLastHeardTime[0..10]=-1；rvsend=new RVSender()（失败→NULL★）；
+  ballKalmanFilter=new BallKF(this)；opponentKalmanFilters=new PlayerKF(this)。
+  ★GROUND_TRUTH_SERVER 宏在 worldmodel.h 中 #define（真值字段存在），
+    但 fUseGroundTruthDataForLocalization 默认 false（需显式开启才用真值定位）。
+8.3 updateGoalPostsAndFlags（setSide 触发）：SIDE_LEFT 旗±15,±10,0；门柱±15,±1.05,0.8；
+  SIDE_RIGHT 中心镜像。
+  updateMatricesAndMovingObjs(四角点)：四角→局部场地轴→localToGlobal；l2g 推机体轴→globalToLocal；
+  遍历 WO_BALL..FOOT_R11 仅 currentlySeen→vision.polar 转直角→l2g→setPos。
+8.4 接口：getMyPosition/AngDeg/AngRad/LastPosition/LastAngDeg/Confidence/isLocalized/isFallen/
+  canTrustVision(定位且位移<0.2)；真值 getMyPositionGroundTruth/getMyAngDegGroundTruth/
+  getBallGroundTruth（★优化/统计任务重度依赖）；球/球员/比赛/球门 getter；
+  g2l/l2g；里程计 addExecutedSkill/getExecutedSkills/resetExecutedSkills/getLastOdometryPos/AngDeg；
+  技能 getLastSkill/getPreviousLastSkill/setLastSkill；useKalmanFilter()恒true；
+  getRVSender(★可能NULL)；getLastLineSightingTime。
+
+================================================================================
+9. 感知/执行链路
+================================================================================
+9.1 Parser：parse 每周期先 FRP 清零；按 segment[1] 分派 t/G/h/H/S/F/A。
+  parseGameState：playMode 基础 CamelCase + 扩展 snake_case；uNum/side 设置 + RVSender 同步。
+  parseGyro/parseAccelerometer：★sensor_block X/Y 交换；accel 另做 K=0.9 低通 + 轴修正给 bodyModel。
+  parseHingeJoint：bodyModel(度) + JointBlock(DEG_T_RAD*angle，弧度)。
+  parseSee：G/F/B/P/m/b/S/L 分派；parseLine 含 nan→return true（不废整条 see）。
+  parsePlayer：部位平均；跳过自己；uNum 须 1-11。
+  parseHear：processHearMessage(audio)；仅 !self && !fallen 处理球/队友 sighting。
+9.2 processVision()：相机→躯干变换；标记 currentlySeen/validPosition；
+  ★particleFilter->processFrame()；非真值时 fixedPos.setZ(0.53-cameraHeight)；
+  computeLocalCornerPositions→updateMatricesAndMovingObjs；ballKalmanFilter->processFrame()；
+  朝向由左右肢均估计；★SIGHT_WINDOW_DEG=45 看了没看到→validPosition=false；
+  opponentKalmanFilters->processFrame()；清 haveSighting；对手跌倒 head.z<0.3。
+9.3 processSightings(fIgnoreVision)：球/队友/对手 sighting 融合；
+  队友自己→particleFilter->setForTeammateSighting。
+9.4 PFLocalization：500 粒子；对数域观测更新（getSim=-0.5*(dev/sigma)²）；
+  地标 8 个 + 11 条实际线；里程计仅注册 SKILL_WALK_OMNI；
+  getOdometryDisplacementEstimateXY()=VecPosition(0.8*f*stepX, 0.3*f*stepY,0)，
+    f=0.5*0.02*0.001/phaseLength（★MPS_SCALE=43.674733875 的来源）；
+  resample 后 setParticleProbabilities(0.99)；RANDOM_PROB*500=25 随机粒子；
+  setForBeam 99% / setForTeammateSighting 75% 重播种；filterBall() 空。
+9.5 Particle：M_prob 存 log；MIN_PROB=1e-12；默认 1000 瞬态；
+  moveRelative 越界位置不变但角度更新；randomWalk/placeRandomly 用 drand48。
+9.6 OrigKalmanFilter：Reset() 仅 P；Restart() 重置 P+X；
+  BallKF/PlayerKF 量测 flag 全 false→实质普通 EKF；全程 NMatrix。
+9.7 BallKF：7 状态；★机器人位姿钉 0→机器人相对系；恒 closeBallMeasurementUpdate；
+  输出 vision.polar(相对) + absVel(全局)；velocityDecay=0.95；unseenBallVarFactor=6。
+9.8 PlayerKF：11 模型；未见判定额外含 haveSighting/validPosition。
+9.9 BodyModel：Effector PID P=0.15/I=0/D=0.01/ET=2.0（Gazebo P=0.2）；
+  ★步行版 computeTorque 读 SimEffectorBlock 并乘 command_time_factor（10→1.0 / 1000→0.3）；
+  限位 raw 帧(度)；Component 23 个千克总≈4.6071kg；
+  ★IK 用 ikfast（applyRPY→eetrans/eerot→ikfast_*_foot_ik→radToDeg→filterOutOfBounds→
+    pickBestSolution 仅返第一解）；hasToe()=(type==4)；isGazebo()=(type==-1)。
+9.10 primitives.cc composeAction：
+  useOmniWalk：i=2..EFF_NUM setTargetAngle(映射EFF, RAD_T_DEG*raw_cmd[i])（跳过头）；
+  头本地 PID；臂腿步行版 PID；脚趾仅 hasToe。
+  ★★脚趾暗坑：signs[22/23]=0 → 步行脚趾目标角恒 0。
+  say：canTrustVision||fallen；fatproxy dash/kick。
+
+================================================================================
+10. utwalk/ 全向步行引擎
+================================================================================
+10.1 MotionCore：memory_(memory) 拷贝共享；log_("/dev/null")；
+  initMemory 添加 processed_sensors/body_model/graphable/walk_engine/walk_request/odometry；
+  initModules 依次 new+init Kinematics/Motion/Sensor。
+  ★★ move：COOL_DOWN_TIME=0.5 站立迟滞；percentage_speed_=true、pedantic_walk_=false 恒置。
+  processMotionFrame：frame_id<=last_processed 跳过；processSensorUpdate+motion_->processFrame；
+  ★//logMemory() 被注释。
+10.2 RobotInfo：Sensor 19 / Joint 24 / BodyPart 25 / BodyFrame 25；
+  限位弧度 processed 帧（与 bodymodel raw 度符号相反）；RAD_T_DEG/DEG_T_RAD 无括号宏。
+10.3 InterfaceInfo：spark_joint_signs[24] 仅 22 初始化值 → ★脚趾[22/23]=0；
+  LAnkleRoll=-1 vs RAnkleRoll=+1 不对称。
+10.4 WalkEngineParameters：三套（无前缀/pos_/app_）；getParam 缺键 throw；
+  k_=sqrtf(9806.65/walk_height_)；com_measurement_delay_=0.02、foot_separation_=100、
+  correction_fwd_=0 固定；PID 仅 P 从参数读（I=D=0）。
+10.5 UTWalkEngine：
+  processFrame：copy angles→commands；tilt/roll PID；calcDesiredCOM；
+  switch motion_{STAND/WALK/NONE}；copy commands→angles；graph（★angleY 写成 angleX）。
+  calcDesiredCOM：相位偏移；commandLegs(graph_data=false)；FK(0,0)→desired_com_；
+  com_offset_=PID(CoM,0)；arm_offset_=PID(CoM,desired_com_)；com_errors_.add(差)。
+  processWalkRequest：百分比→步长；COM 误差减速 slow_frac=1-2*(err/(1+err))；
+  PID 平滑；crop±max；correction_fwd_（恒0）。
+  stand()：★angle_time_=1000（力矩 0.3）；step_size/last_step_size=Pose2D()。
+  walk()：相位推进/switchPhase；calcFeetTargets；commandLegs(graph_data=true)；
+  趾/踝正弦；setArms/setHead/applyHTWKClosedLoop；★angle_time_=10（力矩 1.0）。
+  calcShiftFrac=-1+0.5*(cosh(k*t*0.5)-1)（★与 resetTime 耦合）；
+  calcLeftSide/calcRightSide ★feetSeparation=100（type3→75 硬编码）。
+  setArms：ShoulderPitch=-80°+arm_offset.x；Roll=15°±arm_offset.y；ElbowRoll=-15°；Yaw=-70°。
+  setHead：HeadPitch/HeadYaw=0（★被 composeAction 头控覆盖）。
+10.6 InverseKinematics：三版 calcLegJoints（引擎用固定 joint0 版）；
+  Range clip 无失败返回；臂 IK 球交+迭代搜索（步行不用）；
+  ★臂 IK 上臂平移 -Y vs FK +X。
+10.7 ForwardKinematics：torso.rotate(Vector3(angleX,angleY,0))（★零向量除零风险）；
+  头 rotateY(-HeadPitch)；腿 45°髋；平移全 -Z；★无脚趾部件；
+  absolutePose 抬升最低点 z=0（地面系）；CoM 加权。
+10.8 RobotDimensions：硬编码 mm，不随机型/不读参数；motionCycleTime=0.010（实机）。
+10.9 MassCalibration：克/mm，25 部件，总 4699.88g；bottom_foot 质量 0。
+10.10 PIDController：error=target-current；无 dt；cumulative 不重置（I 恒0）；
+  setParams(Vector3) x=P,y=I,z=D。
+10.11 RingBufferWithSum<C,n>：增量和（漂移）；getEntry(0) 最新；
+  ★唯一使用 com_errors_<Vector3,20>；RingBuffer（无和版）未使用，removeFirst 仅减计数。
+10.12 数学库：
+  Matrix3x3/Matrix2x2 默认单位阵；9/4 参行主序；operator[] 取列仅非 const；
+  ★invert() 用 numeric_limits::min → 奇异返天文数字；/= 无零除守卫。
+  RotationMatrix：rotateX/Y/Z 标准 CCW 后乘；invert()=transpose()；
+  ★(axis) 零角度除零；getAngleAxis() Vector3 版 co<-1 误设 1 + π 除零。
+  Vector3/Vector2：operator*=点积；Vector3 ^=叉积；零守卫；operator[] 指针算术。
+  Pose3D/Pose2D：translate 局部平移；rotate 后乘；Pose2D operator+= 归一化但 rotate() 不。
+  Range：默认[0,0]；isInside 支持环形/limit 不支持；★</> 是 Allen 区间关系。
+  Common.h：sqr/sgn(零返0)/normalize(弧度)/randomFloat(rand)/random(int)/randomFast。
+  NMatrix：★维度不匹配静默返零；Invert22/cholesky 无守卫；每帧堆分配 churn。
+  MVTools：★int 变体恒假；isNaN 用 memcmp 不可靠；★double 变体声明但无实现→链接错误。
+  Matrix<m,n>/Vector<n>：★Matrix 默认零矩阵；det/adjoint/invert 只声明未定义；未使用。
+10.13 内存框架：
+  AbstractMemory：addBlock 纯虚被注释；析构非虚。
+  MemoryBlock ctor ★只设 log_block=false，不初始化 header。
+  PrivateMemory：★dtor delete 被注释→块永不释放（泄漏），不会双重释放；
+    隐式浅拷贝 map→共享块；addBlock 重复名删新块。
+  SharedMemory（未启用）：2MB 段 "VillaSharedMemory"/"VillaMemMap"；
+    ★addBlock dynamic_cast 失败不 return；重复名 *found=*block 对象切片；
+    段内建副本后删原块；客户端 open_only 无 try/catch、find 返 NULL 未检查。
+  Memory：★getBlockByName C 风格强转无类型检查；拷贝共享内存→exit(1)；
+    createLocks 不在 ctor 调用→三锁 NULL；工厂 frame_info 默认 MEMORY_ROBOT。
+  Module：init 先设 memory_ 再调 specifyMemoryBlocks；
+    ★requiresMemoryBlock 存在性检查被注释→只是白名单登记。
+  Lock（未启用）：★notify_one() 实际 notify_all()；boost 命名 IPC 对象；defer_lock。
+  Logger（未启用）：★文本模式打开；writeBlock 重复写 header + 转储 vptr；
+    ★三重失效（/dev/null + logMemory 注释 + 仅 FrameInfo 开 log_block）。
+10.14 十个内存块（全部已核实）：
+  frame_info/vision_frame_info(FrameInfoBlock v0，★需3参，start_time=-1，log_block=true)
+  raw_sensors/processed_sensors(SensorBlock v0，★values_[19] 完全不初始化)
+  raw_joint_angles/processed_joint_angles(JointBlock v0，清零，弧度)
+  raw_joint_commands/processed_joint_commands(JointCommandBlock v1，
+    angle_time_/stiffness_time_=1000，★send_stiffness_ 未初始化)
+  body_model(BodyModelBlock v3，Pose3D[25]×2+CoM，默认构造安全)
+  walk_request(WalkRequestBlock v0，★pedantic_walk_ 死字段)
+  walk_engine(WalkEngineBlock v1，★4 字段未初始化)
+  sim_effectors(SimEffectorBlock v0，★第三套 PID 存储，utwalk Joint 序，无 ET)
+  graphable(GraphableBlock v0，★实际最多 99 条，每帧 24 条)
+  odometry(OdometryBlock v0，★完全未使用，kickVelocity/kickHeading 未初始化)
+10.15 模块包装：MotionModule（7 inline 转发，UTWalkEngine 值成员）；
+  KinematicsModule（mass_calibration_/dimensions_ 值成员）；
+  SensorModule（InertialFilter 值成员；★processSensors 覆盖 angleX/Y）。
+  ★三者 include guard 尾注释均写 "SENSOR_MODULE"（复制粘贴链）。
+10.16 InertialFilter：4 状态 KF×2 轴；L 增益 dlqe 预计算硬编码（50Hz/100Hz）；
+  dt=0.02；gyro_scale=0.405；iu_height=0.35；★前 30 帧输出原始角度。
+10.17 两套 Geometry：SIM 版(double/namespace/Line2D 有段) vs utwalk 版(float/全局/无段)；
+  ★三处硬冲突：全局 EPSILON、全局 enum CoordSystemT、无括号宏（见 R81/R85）。
+10.18 数据流：见第 3 节；OdometryBlock/Lock/Logger/SharedMemory 均不参与实际数据流。
+
+================================================================================
+11. skills/ 技能系统（含官方文档与两处文档错误）
+================================================================================
+11.1 ★skills/README.md（官方技能语言文档）
+  说明：技能文件由一系列"固定帧位姿"命令组成，由 SkillParser 执行；
+    值可参数化，运行时以 $<parameter_name> 加载。
+  ★新增技能三步：① NaoBehavior::NaoBehavior() 中调 readSkillsFromFile() 加载 .skl；
+    ② 加入 headers/headers.h 的 enum SkillType；③ 加入 headers/headers.cc 的 EnumParser<SkillType>。
+  文档给出的语法：
+    STARTSKILL <name_of_skill> / STARTSTATE
+    settar <joint> <target_angle> [...]* end
+    inctar <joint> <amount_to_increase_angle> [...]* end
+    setscale <joint> <scale> [...]* end
+    reset <joint> [joint]* end
+    ★stabilize <LEG_LEFT | LEG_RIGHT> <x_zmp_value> <y_zmp_value>      ← ★缺 end！
+    setfoot <LEG_LEFT|LEG_RIGHT> <xoffset> <yoffset> <zoffset> <role> <pitch> <yaw> end
+    STARTCURVE <LEG_LEFT|LEG_RIGHT> controlpoint <xoffset> <yoffset> <zoffset>
+               <role> <pitch> <yaw> end [controlpoint ... end]* ENDCURVE
+    wait <time> end / ENDSTATE / ENDSKILL
+    REFLECTSKILL <name_of_skill_to_reflect> <reflected_skill_name>
+  ★★★ 两处文档错误：
+    ① stabilize 行**没有 end**，但 skillparser.h 中是
+       confix_p(str_p("stabilize"), (ID >> VALUE >> VALUE), str_p("end"))
+       → **实际必须写 end**，照文档写会解析失败（readSkillsFromFile 只打印
+         "Parsing failed" 不抛异常 → 静默缺技能 → 后续空指针崩溃）。
+    ② setfoot / controlpoint 的第 4 分量文档写作 **<role>**，实际语义是 **roll（滚转）**。
+11.2 三层框架 Macro/KeyFrame/Skill；7 具体 Macro：
+  IncTar/SetTar/SetScale/SetFoot/Curve/Reset/Stabilize。
+  Curve：cp0 相对球其余相对 cp0；XYZ=Hermite(.8)，RPY=UniformBSpline；
+    t<0.8 每周期重锚跟随球，后20%冻结；★canExecute 硬编码 true。
+  KeyFrame.done：elapsed>=maxWait→true；toWaitTime 未到→updateCurveMacros(elapsed/waitTime)；
+    toWaitTargets && !targetsReached→false。
+  Skill：done=末帧&&末帧done；★空 keyFrames 越界崩溃。
+11.3 SkillParser 语法：macro 各 confix_p(...,"end")；ID 排除 "end"；
+  VALUE 支持完整算术表达式；reflectSkillCB 要求 source 先存在。
+11.4 曲线：Bezier3D（未用）；HermiteSpline3D（u=1.0 越界）；UniformBSpline3D（t=1.0 返原点）。
+11.5 三个 .skl：stand（1帧 wait0.04）；kick（17帧≈3.84s）；kick_ik_0（5帧≈0.52s）。
+11.6 新增技能：.skl + 枚举 + headers.cc 映射 + readSkillsFromFile + REFLECTSKILL；
+  踢球类另需 kicking.cc 两 switch + 参数前缀组。
+
+================================================================================
+12. paramfiles/ 参数文件（本批补齐官方文档）
+================================================================================
+12.1 ★paramfiles/README.md（本批核实，官方参数文件说明）
+  · 参数文件含 agent 运行时加载的参数值。
+  · 格式：**键值对，字符串→浮点**；★参数名与值之间必须用 **TAB（不是空格）**；
+    参数之间用**单个换行**分隔。
+  · 注释：支持 C++ 风格 `//` 与 `/* */`，以及 `#`。
+  · 加载：`--paramsfile <parameter_file>` 命令行参数；
+    ★可多次指定，**后加载的同名键覆盖先加载的值**。
+  · 参数存入 `std::map` 名为 `namedParams`。
+  · ★★官方明确的加载顺序：**所有 agent 都应先加载 defaultParams.txt，
+    然后按机体类型加载对应的 defaultParams_t<type>.txt，
+    在启动时、且在加载任何额外参数文件之前完成**。
+  → 与已核实实现一致（start.sh 用 -pf 追加自定义文件；LoadParams 后覆盖前）。
+12.2 defaultParams.txt（公共）
+  A 步行三套（utwalk_/pos_/app_ 同值慢速）：max_step_size_angle 1.22/x 50/y 40，shift 20，
+    walk_height 175，step_height 20，fraction_still/on_ground 0.2、moving/in_air 0.6，
+    phase_length 0.38，pid_step_size 0.03，max_normal_com_error 7.5/max_acceptable 12.5，
+    fwd_offset 2.5/factor 0.5，swing_ankle_offset -0.087266463，
+    pid_tilt 0.15/roll 0.2/com_x,y 1.0/z 0/arm 0，balance_* 0，toe/ankle_* 0。
+  B 起身 getup_parms_*（仅非脚趾键）；
+  C 基础踢 kick_p1-9/p11-14 + offset/scale + 包围盒/阈值/angle；
+  D IK 踢 kick_ik_0_*（全机型共用）；
+  E 接近 kick_gen_approach_*；F 带球 drib_coll_thresh .34/drib_target .18。
+12.3 机型 t0-t4：t0→unum1,2；t1→3,4；t2→5,6；t3→7,8；t4→9,10,11（★唯一有脚趾）。
+  仅 t4 有 L7 起身键 + toe/ankle 步行键；t0 无 kick 段；IK 踢全机型共用；
+  所有机型覆盖 navBallAngle→20/navBallCollision→.333/drib_coll_thresh→.33582/drib_target→.17786；
+  机型步行远快于公共（phase≈0.034-0.068，max_step_x≈68-188）；utwalk_==pos_；
+  负参数合法（t2 max_normal_com_error=-35.31；t3 kick_scale3=-7.569 等）。
+  ★type3 引擎硬编码站距 75；t4 脚趾参数非零但被 signs[22/23]=0 清零。
+  ★★参数文件无法改尺寸/质量（硬编码）。
+12.4 ★★defaultParams_gazebo.txt：**只有一行注释，零参数**！
+  → Gazebo 模式加载它 = 无覆盖，参数全部沿用 defaultParams.txt（公共慢速步行）。
+  → ★Gazebo 的 PID P=0.2 **来自 bodymodel.cc isGazebo() 代码分支**，不是参数文件。
+12.5 优化任务依赖 kick_xoffset/kick_yoffset/kick_angle（FixedKick 用作 beam 位姿）。
+12.6 ★取值无缺键保护：getParameter/内联 find 直接解引用迭代器→缺键崩溃；
+  WalkEngineParameters.getParam 缺键 throw（在 new MotionModule 时早期 terminate）。
+
+================================================================================
+13. audio / rvdraw / ikfast / math / 随机数 / 约定总表
+================================================================================
+13.1 audio：64 字符表；73 位载荷；13 字符 say；时分复用 22 周期(0.44s) 时隙(uNum-1)*2；
+  16 位时间环绕 1310.72s；陈旧拒绝 0.07s。
+13.2 rvdraw：UDP mHost:32769；isInit 未初始化 no-op；动画须 refresh；静态立即；
+  SIDE_RIGHT 翻转+RGB减半；getRVSender 可能 NULL；writeFloatToBuf 6 字符。
+13.3 ★★ikfast：
+  ikfast.h：joints_t=vector<double>；ik(eetrans[3], eerot[9] **行主序**, solutions)
+    返回弧度解，★可能越界；fk 也提供但**未被使用**。
+  ikfast.cpp：★两个 OpenRAVE 生成 .cpp 是**被 #include**（非单独编译），
+    通过 #define IKFAST_NAMESPACE left/right 放入各自 namespace；
+    ★这就是 CMake SRCS 只列 ikfast.cpp 的原因。
+  ★宏 ikfast_foot(side) 内：ik(eetrans,eerot,**NULL**,vsolutions)（无自由关节）；
+    ★assert(getNumJoints()==6)；GetSolution(&solutions[i][0], **NULL**)。
+13.4 VecPosition：operator* 逐分量乘（点积用 dotProduct）；normalize 原地；
+  rotateAboutX/Y/Z 正角 CW；normalizeAngle 度[-180,180]。
+13.5 HCTMatrix：createRotateX/Y/Z 用 -θ(CW)；createRotateGeneral +θ(CCW)；
+  ★getInverse det==0→单位阵。
+13.6 SIM::Geometry：double；isInFrontOf=+Y/isLeftOf=-X（与机体系相反）；rotate CCW；
+  ★Point3D::operator*(double) BUG 第三分量 y*z；Line2D 有段方法。
+13.7 MyRandom.h：无 include guard 仅单 TU；POSIX random()/srandom()。
+13.8 ★★约定总表：
+  旋转 CW 组：VecPosition.rotateAbout*、HCT createRotateX/Y/Z、Vector2::rotateRight；
+  旋转 CCW 组：其余全部（含 getWalk rotation、utwalk RotationMatrix/Pose3D/Pose2D）。
+  operator*：VecPosition/Point2D 逐分量；Vector2/Vector3/Vector<n> 点积；
+    Pose3D/Pose2D 变换点；Matrix*Vector 矩阵乘；NMatrix*NMatrix（不符静默返零）。
+  求逆失败：HCTMatrix→单位阵；Matrix3x3/Matrix2x2→天文数字；NMatrix Invert22→inf；
+    Matrix<m,n>::invert→链接错误。
+  角度归一化三套；符号函数两套（Sign 零返-1 / sgn 零返0）。
+  机体系前=+X 左=+Y；两套 Point2D 比较方法相反。
+  关节索引/限位/符号/单位；ikfast 弧度+行主序，bodymodel 度。
+  索引访问语义（列 vs 分量 vs 行指针）。
+  三套 PID + 两套 FK/IK/质量/Geometry + 多套矩阵。
+  三套 RNG：rand/srand、drand48/srand48、random/srandom。
+
+================================================================================
+14. optimization/ 与 stats/（本批补齐优化官方工作流）
+================================================================================
+14.1 ★★optimization/README.md（本批核实，优化任务权威说明）
+  ── 总述 ──
+    两个示例 agent：执行任务并记录完成质量（fitness）。
+    ★sample_start-optimization.sh 会**同时启动 rcssserver3d 与优化行为 agent**
+      （fixedKickAgent 或 walkForwardAgent），并传入待测参数文件。
+    ★任务定义：
+      · fixedKickAgent：**连续尝试 10 次踢球**
+      · walkForwardAgent：**测量 10 秒内能走多远**
+    ★任务切换：设置 sample_start-optimization.sh **开头的 `task` 变量**为 "kick" 或 "walk"。
+    ★★自动化终止：任务完成后 agent 把 fitness 写入输出文件；
+      **脚本一旦检测到输出文件已写出，就杀掉 agent 与 server**。
+  ── ★CLI 签名（三参数）──
+    ./sample_start-optimization.sh <agent_body_type> <parameter_file> <output_file>
+    推荐用法：
+      rm <output_file>;
+      ./sample_start-optimization.sh <agent_body_type> <parameter_file> <output_file>;
+      cat <output_file>
+  ── 机制说明 ──
+    · 优化行为用 updateFitness()（**每仿真周期调用**）监控进度并评估任务表现。
+    · agent 可通过 setMonMessage() 向训练命令解析器发命令，
+      控制世界状态（playmode、agent 与球位置）。
+  ── ★★★服务器端必改配置（精确路径与开关名）──
+    ① 开启真值信息（否则 getMyPositionGroundTruth/getMyAngDegGroundTruth/
+       getBallGroundTruth 值不正确）：
+       编辑 <server_install_dir>/share/rcssserver3d/rsg/agent/nao/naoneckhead.rsg
+       把 setSenseMyPos、setSenseMyOrien、setSenseBallPos 改为 true。
+    ② 若 agent 需始终精确知道自身位置（如优化步行需走到特定目标点）：
+       调用 worldModel->setUseGroundTruthDataForLocalization(true)。
+       ★WalkForward 的 ctor 已这样做；FixedKick 未做（仅 fitness 用真值）。
+    ③ 关实时模式 + 开同步模式（跑得更快）：
+       ~/.simspark/spark.rb 中 $agentSyncMode = true
+       <server_install_dir>/share/rcssserver3d/rcssserver3d.rb 中 $enableRealTimeMode = false
+    ④ 关 beam 噪声（示例优化任务会检查 beam 后位置）：
+       <server_install_dir>/share/rcssserver3d/naosoccersim.rb 中
+       BeamNoiseXY = 0、BeamNoiseAngle = 0
+14.2 OptimizationBehaviorFixedKick（实现，已核实）：
+  beam 用 **kick_xoffset/kick_yoffset/kick_angle**；INIT_WAIT_TIME=3.0；
+  固定 **SKILL_KICK_LEFT_LEG**（无选脚/无接近）；
+  fitness = **ballTruth.getX()**（只算前向 X）；
+  backwards(x<-0.25) / distance<=0.1 / ranIntoBall → -100；跌倒 → -1；
+  beam 连续两次失败 → -100；共 10 次取平均；
+  ★static totalFitness/written/failedLastBeamCheck；
+  initKick 重置 initialized/initBeamed 强制重 beam + "(playMode BeforeKickOff)"；
+  beam 成功后发 "(playMode KickOff_Left)"；
+  ★不启用真值定位，但 fitness 用真值 → 须服务器开真值传感器；
+  ★ballInitPos 成员、initKick 内 beamPos、angleOffset 均为死变量；
+  ★writeToOutputFile 自由函数未在 .h 声明且未被使用。
+14.3 isBallMoving(const WorldModel*)：static lastBall/lastTime；
+  距离>0.01→true 并更新；<0.5s→true（未确定）；否则 false。用真值球位置。
+14.4 OptimizationBehaviorWalkForward（实现，已核实）：
+  ctor **启用真值定位**；INIT_WAIT=3；beam=(-12,0,0)；selectSkill=goToTarget((15,0,0))；
+  checkBeam 判据 distance>0.05 或 angleOffset>5；
+  beam 成功发 "(playMode PlayOn) (ball (pos 0 -9 0) (vel 0 0 0))" 把球移开；
+  每轮走 **10 秒**；共 **10 轮**；fitness = totalWalkDist/run（前向 X）。
+14.5 ★★stats/README.md（统计工作流权威说明）
+  ── 总述 ── 只统计**单个半场**（与 RecordStats 的 gameTime>=300 判据一致）。
+  ── 工作流 A：我队 vs 对手 ──
+    start-game-me.sh <stats_output_file> <opponent_dir> <left | right>
+    我队 agent 由 start-stats.sh 启动（--recordstats + --experimentout），
+    半场结束由 RecordStatsBehavior 写出数据。
+    推荐用法：rm <stats_output_file>; start-game-me.sh ...; cat <stats_output_file>
+    ★★输出格式 A：
+      score = <score_team> <score_opp>
+      average_ball_posX = <avg_ball_posX>
+      kickoffs = <num_scored> <num_missed>
+      opp_kickoffs = <num_scored> <num_missed>
+      corners = <num_scored> <num_missed>
+      opp_corners = <num_scored> <num_missed>
+      indirect_kicks = <num_scored> <num_missed>
+      opp_indirect_kicks = <num_scored> <num_missed>
+      possession = <percentage_of_ball_possession>
+      kicks<unum> = <num_kicks>
+      [missing_<team|opp> <unum>] / [late_<team|opp> <unum>] / [crash_<team|opp> <unum>]
+      [all_crashed_opp] / [host <host>]
+  ── 工作流 B：任意两队 ──
+    start-game-2teams.sh <stats_output_file> <team1_dir> <team2_dir> <left | right>
+    ★由 gameMonitor.py **监听 monitor 端口**，半场结束写出当前比分。
+    ★★输出格式 B：
+      score = <score_left_team> <score_right_team>
+      [missing_<left|right> <unum>] / [late_<left|right> <unum>] / [crash_<left|right> <unum>]
+      [all_crashed_<left|right>] / [host <host>]
+    ★score 按**起始左右侧**报告。
+  ── ★★三种异常判据官方定义 ──
+    Missing = agent never seen（从未被看到）
+    Late    = agent not present at start of game but shows up later（开局不在，后出现）
+    Crash   = agent seen but no longer present at end of game（曾出现，结束时不在）
+  ── 其他语义 ──
+    · scored 判定：事件发生后**在一定时间内进球**；阈值定义在 recordstatsbehavior.h
+      （已核实：kickoff 35s / corner 20s / indirect 25s）。
+    · possession = 我队球员**最接近球**的时间百分比。
+    · 每个 agent 报告自己执行踢球动作/技能的次数。
+    · host 行仅在有 agent missing/late/crash 时打印（调试用）。
+14.6 RecordStatsBehavior 实现要点（已核实）：
+  **只覆盖 updateFitness**，行为沿用 demoKickingCircle；
+  ★scoreLeft/scoreRight 是**本地从 playmode 跃变累加**，非服务器下发分数；
+  开球归属靠 improperPlayMode() 判定；
+  gameTime>=300 后**再等 10 秒**才写；ofstream **ios::app 追加**（多 agent 共写）；
+  ★团队统计由**编号最小的存活 agent**写；每 agent 都写 "kicks<uNum>"；
+  possession = cyclesInPossession/numPossessionMeasures（非 beamable 期间）；
+  ★大量函数局部 static；★me/ball 滞后一周期（R102）。
+
+================================================================================
+15. scripts / libs / 启动脚本
+================================================================================
+15.1 start.sh：NUM_PLAYERS=11；默认 team=UTAustinVilla_Base/host=localhost/port=3100/
+  paramsfile=paramfiles/defaultParams.txt/mhost=localhost；LD_LIBRARY_PATH 含 ./libs；
+  选项 --help/-mh/-p/-t/-pf/positional HOST；★cd 到脚本目录（仓库根）；
+  球员循环 sleep 1：1,2→t0；3,4→t1；5,6→t2；7,8→t3；9,10,11→t4；
+  ★"&#> /dev/null &" 重定向未生效（#> 被当注释）。
+15.2 start_simple_soccer.sh：同 start.sh + --simplesoccer。
+15.3 kill.sh：killall -9 agentspark; sleep 1。
+15.4 ★★scripts/README.md：
+  · ./copy_libs.sh：拷二进制链接的共享对象到 libs/（被 start 脚本加入 LD_LIBRARY_PATH）；
+    ★警告 Ubuntu 14.04 默认 libc 与 16.04 不兼容。
+  · ./copy_files_needed_to_run.sh <destination>：拷"可执行+库+脚本+参数+技能"到目标目录；
+    用于打包到另一台机器（如比赛）运行。
+15.5 ★libs/README.md：同上拷库说明 + 同样的跨 OS 版本警告。
+15.6 其他（脚本本体待上传）：start_penalty_kicker/goalie/fat_proxy/gazebo.sh；
+  optimization/sample_start-optimization.sh（★CLI 与 task 变量已由 README 确证）；
+  stats/start-stats.sh、start-game-2teams.sh、start-game-me.sh、gameMonitor.py、kickoff.pl；
+  scripts/copy_libs.sh、copy_files_needed_to_run.sh。
+
+================================================================================
+16. 逐文件核对状态（150 文件）
+================================================================================
+[批0]（4）README.md（根）、CMakeLists.txt★本地改动、DOCUMENTATION.md、main.cc
+[批1]（5）naobehavior.h/cc、strategy.cc、headers.h/cc
+[批2]（5）kicking.cc、checkfall.cc、simplesoccer.h/cc、pkbehaviors.h
+[批3]（7）worldmodel.h、WorldObject.h、Field.h、worldmodel.cc、vecposition.h/cc、pkbehaviors.cc
+[批4]（8）skill.h/cc、skillparser.h、curve3d.h/cc、kick.skl、kick_ik_0.skl、stand.skl
+[批5]（9）defaultParams.txt、t1-t4.txt、t0.txt、start.sh、start_simple_soccer.sh、kill.sh
+[批6]（6）parser.h/cc、VisionObject.h、primitives.cc、bodymodel.h/cc
+[批7]（6）PFLocalization.cc/h、BallKF.cpp/h、hctmatrix.h/cc
+[批8]（5）Particle.cc/h、MyRandom.h、OrigKalmanFilter.cpp/h
+[批9]（8）PlayerKF.cpp/h、math/Geometry.h/cc（SIM版）、audio.h/cc、rvdraw.h/cc
+[批10]（5）UTWalkEngine.cpp/h、WalkEngineParameters.cpp/h、RobotInfo.h
+[批11]（5）InterfaceInfo.h、MotionCore.cpp/h、InverseKinematics.cpp/h
+[批12]（5）ForwardKinematics.cpp/h、PIDController.cpp/h、RobotDimensions.h
+[批13]（5）MassCalibration.h、RingBufferWithSum.h、KinematicsModule.cpp、MotionModule.cpp、Pose3D.h
+[批14]（4）RotationMatrix.cpp/h、Vector3.h、MotionModule.h
+[批15]（5）Matrix3x3.h、MVTools.h、Pose2D.h、Range.h、Vector2.h
+[批16]（5）Common.h、Module.h、Memory.h、WalkRequestBlock.h、WalkEngineBlock.h
+[批17]（5）BodyModelBlock.h、FrameInfoBlock.h、JointBlock.h、JointCommandBlock.h、SensorBlock.h
+[粘贴]（5）MemoryBlock.h、Memory.cpp、InertialFilter.cpp、SensorModule.cpp、PrivateMemory.h
+[批18]（5）MemoryBlock.cpp、AbstractMemory.h、PrivateMemory.cpp、InertialFilter.h、SensorModule.h
+[批19]（5）GraphableBlock.h、OdometryBlock.h、SimEffectorBlock.h、Module.cpp、KinematicsModule.h
+[批20]（5）NMatrix.cpp/h、utwalk/math/Geometry.cpp/h、MVTools.cpp
+[批21]（5）Matrix.h、Matrix2x2.h、Vector.h、RingBuffer.h、behavior.h
+[批22]（3）behavior.cc、Lock.cpp、Lock.h
+[批24]（5）Logger.cpp/h、SharedMemory.cpp/h、gazebobehavior.h
+[批25]（5）gazebobehavior.cc、optimizationbehaviors.cc/h、recordstatsbehavior.cc/h
+[批26]（5）ikfast.cpp/h、FindRcssnet3d.cmake、defaultParams_gazebo.txt、skills/README.md
+[批27]（3）libs/README.md、stats/README.md、scripts/README.md
+[批28]（2新）paramfiles/README.md、optimization/README.md（DOCUMENTATION.md 重复核实）
+  ← 本批完成，已并入本文档
+合计 150。★CMakeLists.txt 是唯一本地改动；其余核实文件与上游 master 语义一致。
+★★全部编译源码 + 全部 README/文档已核实。
+
+================================================================================
+17. 修改指南：任务→文件映射 与 硬性规则
+================================================================================
+任务定位：
+  高层策略→strategy.cc selectSkill/beam（或新建 NaoBehavior 子类）；阵型→simplesoccer.cc
+  新技能→.skl + headers.h 枚举 + headers.cc 映射 + naobehavior.cc readSkillsFromFile
+  踢球动作→kick.skl/kick_ik_0.skl + kick_p*/scale*（机型）/kick_ik_0_*（公共）
+  踢球目标/选脚→kicking.cc kickBall/computeKickCost/kickBallAtPresetTarget
+  踢球站位/接近→kicking.cc kickBallAtTargetSimplePositioning + kick_gen_approach_*
+  带球→kicking.cc 带球分支 + drib_*/pos_utwalk_*
+  ★步态参数→机型 utwalk_/pos_/app_；步态生成→UTWalkEngine.cpp（慎改）
+  ★步行调度/站立迟滞→MotionCore.cpp move（COOL_DOWN_TIME=0.5）
+  ★步行腿IK→InverseKinematics.cpp；FK/质心→ForwardKinematics.cpp
+  ★机器人尺寸→RobotDimensions.h；质量→MassCalibration.h（均硬编码）
+  ★COM误差窗口→UTWalkEngine.h RingBufferWithSum<Vector3,20>
+  ★步行内部PID→PIDController.cpp / WalkEngineParameters pid_*（仅P）
+  ★关节PID增益→bodymodel.cc initialiseEffectors（固定技能）/ SimEffectorBlock.h（步行）
+  ★★站立/行走力矩幅度→UTWalkEngine stand()/walk() 的 angle_time_（1000→0.3 / 10→1.0）
+  ★FK输入倾角→SensorModule.cpp / InertialFilter.cpp（★非 calculateAngles）
+  ★IMU滤波特性→InertialFilter.cpp（★L 增益须 dlqe 重算）
+  ★KF矩阵/性能→NMatrix.cpp；内存块字段→utwalk/memory/*.h
+  ★调试图表→GraphableBlock.h（99 上限）+ UTWalkEngine graph_->addData
+  ★★启用日志→Logger.cpp（修文本模式/双 header/vptr）+ 打开 logMemory() +
+    setBlockLogging + 改 log_ 文件名（当前 /dev/null）
+  ★★启用共享内存→SharedMemory（修 addBlock 缺 return/切片/客户端异常）+ Memory(true,...)
+  ★并发→Lock + Memory::createLocks（本代码未启用）
+  ★新增模块→继承 Module，先 requiresMemoryBlock 再 getMemoryBlock
+  ★几何工具→明确 SIM 版 vs utwalk 版（见 R81）
+  ★关节符号→InterfaceInfo.h spark_joint_signs（★脚趾[22/23]=0）
+  ★★技能腿IK→ikfast（★勿改生成代码；改 bodymodel.legInverseKinematics）
+  ★★Gazebo 调参→defaultParams_gazebo.txt（当前为空，需自行写键）或 bodymodel.cc isGazebo()
+  ★★构建找不到 rcssnet→设 SPARK_DIR（探测 rcssnet/addr.hpp 与 rcssnet3D/_debug）
+  ★★跨机部署→scripts/copy_libs.sh + copy_files_needed_to_run.sh（★libc 跨版本不兼容）
+  ★★踢球优化→optimizationbehaviors.cc FixedKick + sample_start-optimization.sh task="kick"
+  ★★直走优化→WalkForward + sample_start-optimization.sh task="walk"
+  ★★优化前服务器配置→见 14.1 四项（naoneckhead.rsg / spark.rb / rcssserver3d.rb /
+    naosoccersim.rb）
+  ★★比赛统计→recordstatsbehavior.cc updateFitness + stats/ 脚本（输出格式见 14.5）
+  起身→checkfall.cc + getup_*；关节限位→bodymodel.cc / RobotInfo.h
+  感知→parser.cc；自定位→PFLocalization.cc；球/对手跟踪→BallKF/PlayerKF.cpp
+  指令/say/fatproxy→primitives.cc；通信→audio.cc；绘图→rvdraw.cc
+  点球→pkbehaviors.cc；Gazebo→gazebobehavior.cc
+  新行为类→behaviors/xxx + main.cc + CMake SRCS + start_xxx.sh
+
+硬性规则：
+ R1 新增 .cc 加 CMake SRCS/CORE_FILES（★ikfast 生成 .cpp 例外，被 #include）。
+ R2 改枚举同步 headers.cc；新技能名带 LEFT_LEG/RIGHT_LEG，踢球类带 KICK/KICK_IK。
+ R3 新技能加载点 naobehavior.cc 构造 try 块 "./skills/xxx.skl"。
+ R4 全局目标传 goToTargetRelative 前必须 g2l()。
+ R5 用队友/对手位置前查 validPosition。
+ R6 ★参数 TAB 分隔（非空格）；新键须写入会被加载文件；
+    加载顺序 defaultParams→t<type>→自定义（后覆盖前）；步行参数缺键早期 terminate。
+ R7 技能左右成对 REFLECTSKILL（源先定义）。
+ R8 ★不改 ikfast 生成代码；utwalk 自带 math/memory 勿与外层混用。
+ R9 回复保留 "(syn)"。
+ R10 走路经 getWalk/goToTarget*；WALK_OMNI/NONE 无 Skill 对象。
+ R11 优化真值须服务器开传感器 + 关 beam 噪声（见 R112）。
+ R12 最小侵入；getWalk/kickBallAtPresetTarget static 进程级。
+ R13 新踢球技能四件套。
+ R14 踢球目标 5s 锁。
+ R15 踢球三条件（球可见+包围盒+球速<=0.1）。
+ R16 旋转以 13.8 总表为准。
+ R17 normalize/setMagnitude 原地；VecPosition/Point2D operator* 逐分量。
+ R18 getRVSender 前判空；坐标矩阵由 PF 四角驱动。
+ R19 ★.skl：stabilize **必须带 end**（README 错）；帧内≥1命令；end 保留字；
+     数值可算术式；同帧 settar 后写覆盖。
+ R20 Curve.canExecute 硬编码 true；曲线前80%跟球后20%冻结。
+ R21 机型参数：脚趾仅 t4；t0 无 kick 段；IK 全机型共用；负参数合法。
+ R22 start 脚本 cd 仓库根；"&#>" 不重定向。
+ R23 关节代号按 7.1（L3 髋俯仰非膝）。
+ R24 setTargetAngle 夹限位；膝 max=1。
+ R25 bodyModel 加速度 ≠ sensor_block（滤波/交换差异）。
+ R26 FRP 每周期清零。
+ R27 球/对手 KF 是机器人相对系。
+ R28 HCTMatrix 旋转约定分裂；getInverse 奇异→单位阵。
+ R29 PF 对数域；里程计表仅 WALK_OMNI。
+ R30 Particle.M_prob 对数域；越界位置不变角度更新。
+ R31 OrigKalmanFilter Reset 仅 P。
+ R32 MyRandom 无 guard 仅单 TU。
+ R33 两套 Point2D 前/左轴与机体系相反。
+ R34 两套 Point3D::operator*(标量) BUG。
+ R35 audio 73位/0.44s/1310.72s/0.07s。
+ R36 rvdraw isInit/动画 refresh/可能 NULL。
+ R37 PlayerKF 11 模型 + haveSighting。
+ R38 utwalk Joint 顺序≠HJ/EFF；两套限位符号相反。
+ R39 getMaxXSpeed 返回步长 mm；type3 站距 75。
+ R40 calcShiftFrac/resetTime 耦合。
+ R41 ★signs[22/23]=0 → 步行脚趾不动。
+ R42 MotionCore.move 站立 0.5s 冷却；同步执行。
+ R43 两套腿 IK；不可达 clip 无失败。
+ R44 RobotDimensions 硬编码不随机型。
+ R45 三套 PID + 两套 FK/IK/质量/Geometry 勿混用。
+ R46 ForwardKinematics 无脚趾；absolutePose 地面系。
+ R47 PIDController error=target-current；无 dt。
+ R48 MassCalibration 克 vs Component 千克（双重不一致）。
+ R49 RingBufferWithSum 增量和漂移；getMinimum 需 operator<。
+ R50 Pose3D translate 局部/rotate 后乘。
+ R51 MotionModule 值成员 UTWalkEngine；KinematicsModule 值成员尺寸/质量。
+ R52 operator* 多种语义。
+ R53 RotationMatrix CCW 后乘；(axis) 零除零；getAngleAxis 两版不一致。
+ R54 Vector2/Vector3 零守卫；operator[] 指针算术。
+ R55 三套求逆失败行为不同。
+ R56 Matrix3x3/2x2 默认单位阵；行主序；角度归一化三套。
+ R57 Range </> 是 Allen 关系。
+ R58 MVTools 仅 isNearZero(float) 被用。
+ R59 WalkRequestBlock pedantic_walk_ 死字段；WalkEngineBlock 无初始化器。
+ R60 Module 未 requires 就 get→崩溃；Memory C 风格强转无类型检查。
+ R61 Common.h sgn 零返0；random(int) 与 POSIX 同名；三套 RNG。
+ R62 SensorBlock values_[19] 完全不初始化。
+ R63 command_time_factor 10→1.0 / 1000→0.3；send_stiffness_ 未初始化。
+ R64 FrameInfoBlock 无默认 ctor；工厂默认 MEMORY_ROBOT。
+ R65 ★IMU 角度：calculateAngles 输出被 InertialFilter 覆盖。
+ R66 InertialFilter L 增益 dlqe 硬编码；前 30 帧原始角度。
+ R67 InertialFilter 四个 getter 未用；全靠 init()。
+ R68 SensorModule sensors_=processed；三处 SENSOR_MODULE 复制粘贴。
+ R69 PrivateMemory dtor delete 被注释→泄漏但不双删；浅拷贝共享。
+ R70 MemoryBlock ctor 只设 log_block。
+ R71 AbstractMemory addBlock 纯虚被注释；析构非虚。
+ R72 Memory 拷贝共享→exit(1)；createLocks 不在 ctor 调用。
+ R73 Memory 工厂 frame_info 默认 MEMORY_ROBOT。
+ R74 postProcessJoints 在 act 前（一周期延迟）。
+ R75 内存泄漏是设计现状；修复须先解决共享所有权。
+ R76 requiresMemoryBlock 存在性检查被注释。
+ R77 GraphableBlock 实际 99 条；每帧 24 条；不设 log_block。
+ R78 OdometryBlock 完全未使用。
+ R79 SimEffectorBlock 第三套 PID 存储。
+ R80 KinematicsModule 尺寸/质量值成员。
+ R81 ★两套 Geometry 三处硬冲突；严禁向含 headers.h/vecposition.h 的文件加
+     #include <math/Geometry.h>。
+ R82 NMatrix 维度不符静默返零；堆分配热点。
+ R83 MVTools int 恒假/isNaN 不可靠/double 无实现。
+ R84 utwalk Line2D 无段方法。
+ R85 utwalk 宏无括号；头文件 using namespace std。
+ R86 Matrix<m,n> 默认零矩阵；det/adjoint/invert 未定义。
+ R87 Matrix2x2 invert 奇异返天文数字。
+ R88 RingBuffer removeFirst 仅减计数。
+ R89 behavior.h 三纯虚。
+ R90 behavior.cc 仅空 ctor/dtor，链接必需。
+ R91 Lock notify_one 实际 notify_all；命名 IPC；本代码未实例化。
+ R92 剩余未核实：脚本、生成 ikfast .cpp、元数据。
+ R93 Logger 文本模式/双 header/vptr；三重失效不产日志。
+ R94 SharedMemory addBlock 缺 return + 对象切片 + 删原块。
+ R95 SharedMemory 客户端 open_only 无异常保护；find 未检查。
+ R96 两套内存后端所有权对照。
+ R97 gazebobehavior.h 只覆盖 beam/selectSkill。
+ R98 GazeboBehavior.cc beam=-14.5；恒 goToTarget(ball)。
+ R99 FixedKick beam 用 kick_*offset/angle；固定左脚；fitness=球前向 X。
+ R100 WalkForward 启用真值定位；10s×10轮；球移到(0,-9,0)。
+ R101 RecordStats 只覆盖 updateFitness；本地累加分数；ios::app；最小 uNum 写团队数据。
+ R102 ★★updateFitness 在 act()/refresh() 之前 → me/ball 滞后一周期。
+ R103 ★★ikfast 生成 .cpp 被 #include（IKFAST_NAMESPACE 分命名空间）；
+     6DOF assert；弧度解可能越界；fk 未用。
+ R104 ★★FindRcssnet3d：rcssnet3D/_debug（大写D）；rcssnet/addr.hpp；SPARK_DIR 优先。
+ R105 ★★★defaultParams_gazebo.txt 零参数 → Gazebo PID 0.2 来自代码分支。
+ R106 ★★skills/README.md 两处错误：stabilize 缺 end；roll 写成 role。
+ R107 ★★编译链核实里程碑：SRCS + CORE_FILES 全部编译单元已核实。
+ R108 ★★运行时库打包：libs/ 加 LD_LIBRARY_PATH；copy_libs.sh 自动拷；
+     ★★★Ubuntu 14.04 libc 与 16.04 不兼容 → 跨机不能盲目拷系统库；
+     ★本地 CMakeLists 已禁用 POST_BUILD 自动拷库。
+ R109 ★★copy_files_needed_to_run.sh <destination> 拷"可执行+库+脚本+参数+技能"
+     → 必须保留 skills/ 与 paramfiles/ 相对目录结构。
+ R110 ★★stats 两套工作流与输出格式（见 14.5）；Missing/Late/Crash 官方定义；
+     只统计单半场；scored 阈值 35/20/25s；possession=最接近球时间百分比；
+     host 行仅异常时输出；★推荐先 rm 输出文件（ios::app 会累积）。
+ R111 ★★paramfiles/README.md（本批确证）：
+     ★参数名与值之间必须 **TAB（不是空格）**，参数间单换行；
+     ★注释支持 //、/* */、#；
+     ★--paramsfile 可多次，**后加载同名键覆盖先加载**；存入 std::map namedParams；
+     ★★官方加载顺序：**先 defaultParams.txt，再 defaultParams_t<type>.txt（按机体类型），
+       在启动时、且在加载任何额外参数文件之前**。
+     → 与 start.sh 的 -pf 追加机制、LoadParams 后覆盖前实现一致。
+ R112 ★★★optimization/README.md（本批确证，优化任务完整工作流）：
+     ★sample_start-optimization.sh **同时启动 rcssserver3d 与优化 agent**；
+     ★CLI 三参数：<agent_body_type> <parameter_file> <output_file>；
+     ★任务切换靠脚本**开头的 `task` 变量**（"kick" / "walk"）；
+     ★fixedKickAgent=连续 10 次踢球；walkForwardAgent=测 10 秒走多远；
+     ★★脚本**检测到输出文件写出即杀掉 agent 与 server**（自动化终止）；
+     ★★★四项服务器端配置（精确路径）：
+       ① <server_install_dir>/share/rcssserver3d/rsg/agent/nao/naoneckhead.rsg
+          → setSenseMyPos / setSenseMyOrien / setSenseBallPos = true
+       ② ~/.simspark/spark.rb → $agentSyncMode = true
+       ③ <server_install_dir>/share/rcssserver3d/rcssserver3d.rb
+          → $enableRealTimeMode = false
+       ④ <server_install_dir>/share/rcssserver3d/naosoccersim.rb
+          → BeamNoiseXY = 0、BeamNoiseAngle = 0
+     ★若需 agent 始终精确知位置：worldModel->setUseGroundTruthDataForLocalization(true)
+       （WalkForward 已做；FixedKick 未做）。
+     ★推荐用法：rm <output_file>; ./sample_start-optimization.sh ...; cat <output_file>
+
+================================================================================
+18. 已知坑与注意事项（全批次汇总）
+================================================================================
+[架构/环境]
+- 两套 Geometry（三处硬冲突 R81）；--host/--mhost 必须"=值"；
+  monitor 连 gHost:mPort，rvdraw 连 mHost:32769；--simplesoccer/--experimentout 未在 --help；
+  重复消息 exit1；select 60s abort；技能 ./skills/ 相对路径；示例假设 SIDE_LEFT；
+  useKalmanFilter 恒 true；GROUND_TRUTH_SERVER 宏已定义但定位开关默认 false；
+  ★构建依赖 rcssnet3D（大写D）+ rcssnet/addr.hpp，靠 SPARK_DIR 定位；
+  ★跨机部署 libc 跨 Ubuntu 版本不兼容（R108）。
+[naobehavior.cc]
+- getWalk fAllowOver180Turn 死代码；逗号表达式；RHipYawPitch 复制；
+  selectSkill 非每周期；uNum/side 未收到返空；hoverTime 2.25s；0.1s 未见线 setLocalized(false)；
+  距球>1m resetKickState；goToTarget 无减速；起身 1s 禁倒退；APPROACH 0.5s 稳定化；
+  头控硬编码；★解析失败静默；resetSkills 不重置 currentKick；不 delete memory_；
+  ★postProcessJoints 在 act 前；★updateFitness 在 act 前（me/ball 滞后一周期）；
+  ★calculateAngles 输出被 InertialFilter 覆盖。
+[kicking.cc / checkfall.cc / simplesoccer.cc]
+- getParameter 无缺键检查；computeKickCost 减180瑕疵；5s 目标锁+0.5s 迟滞；
+  不打移动球>0.1；MAX_VELOCITY 硬编码；MPS_SCALE 魔数；包围盒极小；
+  前倒初检 7.5 复检 6.5；状态9用 stateDown10MinTime；gyro 门控只查正向；
+  getAgentDistanceToRole 未查 validPosition。
+[worldmodel/math]
+- rotateAboutZ CW vs getWalk CCW；normalize 原地；operator* 逐分量；
+  rvsend NULL 多处解引用；CoordSystemT 与 utwalk Geometry 冲突；
+  两套 Point3D::operator*(标量) BUG；SIM Line2D 有段/utwalk 无。
+[skills]
+- ★★README stabilize 缺 end（实际必须带）；★README setfoot/controlpoint 把 roll 写成 role；
+  空帧解析失败；end 保留字；REFLECTSKILL 源先存在；空 keyFrames 越界；
+  Curve.canExecute 硬编码 true；前80%跟球后20%冻结；Hermite/B样条 t=1 边界。
+[paramfiles]
+- ★★参数名值间必须 TAB（非空格）；单换行分隔；//、/* */、# 注释；
+  ★后加载覆盖前；★官方顺序 defaultParams→t<type>→额外文件；
+  仅 t4 脚趾；t0 无 kick；utwalk_==pos_；负参数合法；
+  ★★defaultParams_gazebo.txt 只有注释无参数 → Gazebo 参数无覆盖，P=0.2 来自代码；
+  ★★参数文件无法改尺寸/质量（硬编码）；
+  ★取值无缺键保护（getParameter 崩溃 / WalkEngineParameters throw）。
+[脚本]
+- "&#>" 不重定向；cd 仓库根；sleep1 全队11s；kill -9；
+  ★★copy_files_needed_to_run.sh 必须保留 skills/ 与 paramfiles/ 相对结构（R109）；
+  ★★copy_libs.sh 拷库跨 OS 版本可能不兼容（R108）；
+  ★本地 CMakeLists 已禁用 POST_BUILD 自动拷库。
+[parser/bodymodel/primitives]
+- FRP 每周期清零；加速度/陀螺双路；躯干高硬编码 0.53；SIGHT_WINDOW45；
+  parseGameState getRVSender NULL；限位夹取膝 max1；pickBestSolution 仅第一解；
+  ★command_time_factor 由 angle_time_ 决定；脚趾 hasToe；脚X=局部Y。
+[PF/KF]
+- BallKF/PlayerKF 相对系；对数域；filterBall 空；里程计仅 WALK_OMNI；
+  OrigKalmanFilter Reset 仅 P；NMatrix 堆分配热点。
+[步行引擎]
+- Joint 顺序≠HJ/EFF；两套限位符号相反；getMaxXSpeed 返回步长；
+  type3 站距 75；graph angleY bug；calcShiftFrac/resetTime 耦合；
+  ★signs[22/23]=0 脚趾不动；站立 0.5s 冷却。
+[数学库]
+- Matrix3x3/2x2 invert 奇异返天文数字；RotationMatrix(axis) 零除零；
+  getAngleAxis 两版不一致；Range </> Allen 关系；NMatrix 维度不符静默返零；
+  MVTools int 恒假/double 无实现；Matrix<m,n> 默认零矩阵且 invert 未定义。
+[内存/日志/共享内存/锁]
+- MemoryBlock ctor 只设 log_block；PrivateMemory delete 被注释（泄漏不双删）；
+  Memory C 风格强转无类型检查；拷贝共享→exit(1)；三锁 NULL；
+  requiresMemoryBlock 检查被注释；Logger 三重失效+双 header+vptr；
+  SharedMemory addBlock 缺 return+切片；客户端无异常保护；Lock notify_one 实际 notify_all。
+[内存块初始化]
+- SensorBlock 19 个全不初始化；JointCommandBlock send_stiffness_ 未初始化；
+  WalkEngineBlock 4 字段未初始化；FrameInfoBlock 无默认 ctor；
+  OdometryBlock 未使用且 2 字段未初始化；GraphableBlock 99 上限。
+[优化/统计]
+- FixedKick 不启用真值定位但 fitness 用真值；死变量 ballInitPos/beamPos/angleOffset；
+  WalkForward 启用真值定位、球移开；RecordStats 本地累加分数、ios::app、最小 uNum 写团队数据；
+  ★updateFitness 中 me/ball 滞后一周期。
+[★本批新增：paramfiles/README + optimization/README]
+- ★★ 参数文件官方规范确证：**TAB 分隔（不是空格）**、单换行、三种注释风格；
+  **后加载覆盖前**；**先 defaultParams.txt 再 defaultParams_t<type>.txt，
+  在启动时且在额外参数文件之前**。
+- ★★★ 优化任务四项服务器配置的**精确路径与开关名**已确证（见 R112）：
+  naoneckhead.rsg（setSenseMyPos/setSenseMyOrien/setSenseBallPos=true）、
+  ~/.simspark/spark.rb（$agentSyncMode=true）、
+  rcssserver3d.rb（$enableRealTimeMode=false）、
+  naosoccersim.rb（BeamNoiseXY=0、BeamNoiseAngle=0）。
+- ★★ sample_start-optimization.sh **三参数 CLI**：<agent_body_type> <parameter_file> <output_file>；
+  任务靠脚本开头 `task` 变量切换（"kick"/"walk"）；
+  ★脚本同时启动 server 与 agent，**检测到输出文件即杀两者**。
+- ★ README 明确 fixedKickAgent=10 次连踢、walkForwardAgent=10 秒测距，
+  与已核实实现（kick==10 / 10s×10轮）一致。
+- ★★ 里程碑：**全部 README/文档已核实**（根/skills/paramfiles/optimization/stats/
+  scripts/libs + DOCUMENTATION）。
+
+================================================================================
+19. 上传进度与后续建议
+================================================================================
+已核实 150 文件。★★全部编译源码 + 全部 README/文档已核实。
+剩余未核实（约 17 个，**均为脚本/生成代码/元数据，不影响改代码**）：
+  · 启动脚本：start_penalty_kicker.sh、start_penalty_goalie.sh、
+              start_fat_proxy.sh、start_gazebo.sh
+  · 优化脚本：optimization/sample_start-optimization.sh（★CLI/task 已由 README 确证）
+  · 统计脚本：stats/start-stats.sh、start-game-2teams.sh、start-game-me.sh、
+              gameMonitor.py、kickoff.pl
+  · 工具脚本：scripts/copy_libs.sh、copy_files_needed_to_run.sh
+  · 生成代码：ikfast/ikfast_left_foot.cpp、ikfast_right_foot.cpp（★勿改，可不传）
+  · 元数据：AUTHORS.md、LICENSE.md、Doxyfile、.gitignore（可略）
+推荐后续批次：
+  [批29] optimization/sample_start-optimization.sh、start_gazebo.sh、
+         start_penalty_kicker.sh、start_penalty_goalie.sh、start_fat_proxy.sh
+  [批30] stats/start-stats.sh、start-game-me.sh、start-game-2teams.sh、
+         gameMonitor.py、kickoff.pl
+  [批31] scripts/copy_libs.sh、copy_files_needed_to_run.sh（+ 元数据按需）
+★知识库现已完全足以支撑任意代码修改任务。若无需继续补齐脚本，
+  可直接下达修改指令，我将按第 17 节映射与 R1~R112 规则执行。
+
+================================================================================
+20. 参考文献
+================================================================================
+- 代码发布：MacAlpine & Stone. "UT Austin Villa RoboCup 3D Simulation Base Code Release." RoboCup 2016.
+- 步行引擎：MacAlpine, Barrett, Urieli, Vu, Stone. "Design and Optimization of an Omnidirectional
+  Humanoid Walk: A Winning Approach at the RoboCup 2011 3D Simulation Competition." AAAI 2012.
+- 优化方法：MacAlpine & Stone. "Overlapping Layered Learning." AIJ 254:21-43, 2018.
+- 冠军队：MacAlpine, Hanna, Liang, Stone. "UT Austin Villa: RoboCup 2015 3D Simulation League
+  Competition and Technical Challenges Champions." RoboCup 2015.
+- 踢球：Depinet, MacAlpine, Stone. "Keyframe Sampling, Optimization, and Behavior Integration:
+  Towards Long-Distance Kicking in the RoboCup 3D Simulation League." RoboCup 2014.
+- 接近球步行：MacAlpine, Depinet, Liang, Stone. "UT Austin Villa: RoboCup 2014 3D Simulation League
+  Competition and Technical Challenge Champions." RoboCup 2014（机型 app_utwalk_ 引用）。
+- 冠军 Agent：MacAlpine et al. "UT Austin Villa 2011: A Champion Agent in the RoboCup 3D Soccer
+  Simulation Competition." AAMAS 2012.
+- 角色分配：MacAlpine, Price, Stone. "SCRAM: Scalable Collision-avoiding Role Assignment with
+  Minimal-makespan for Formational Positioning." AAAI-15；
+  MacAlpine, Barrera, Stone. "Positioning to Win: A Dynamic Role Assignment and Formation
+  Positioning System." RoboCup 2012.
+- 队伍报告：MacAlpine et al. "UT Austin Villa 2011 3D Simulation Team Report." AI11-10, UT Austin, 2011.
+================================================================================
+（文档结束，v3.7）
